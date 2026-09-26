@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="NZ">
+  <rect width="32" height="32" rx="6" fill="#000"/>
+  <!-- N -->
+  <rect x="4.6" y="7.2" width="2.7" height="17.6" fill="#fff"/>
+  <rect x="12.5" y="7.2" width="2.7" height="17.6" fill="#fff"/>
+  <polygon fill="#fff" points="7.3,7.2 10.2,7.2 15.2,24.8 9.5,24.8"/>
+  <!-- Z: top, diagonal, bottom — never a middle bar -->
+  <rect x="17.3" y="7.2" width="10.1" height="3.1" fill="#fff"/>
+  <rect x="17.3" y="21.7" width="10.1" height="3.1" fill="#fff"/>
+  <polygon fill="#fff" points="17.3,10.3 21.0,10.3 27.4,21.7 23.7,21.7"/>
+</svg>
