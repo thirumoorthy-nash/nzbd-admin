@@ -1,60 +1,43 @@
 name: Deploy to Production
 
-# Every push to main copies the code to the server and runs deploy_aws.sh there.
+# Every push to main is deployed by the self-hosted runner on the server itself
+# (~/actions-runner), so no SSH or inbound port is needed.
 # Can also be started by hand from the Actions tab.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-# Never run two deploys against the same host at once.
+# Never run two deploys at once.
 concurrency:
   group: deploy-production
   cancel-in-progress: false
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 20
     env:
-      # Directory on the server that holds backend/.env, venv, node_modules.
-      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/home/thiru/nzbd-admin' }}
-      SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+      # Directory the server runs from; holds backend/.env, venv, node_modules.
+      DEPLOY_PATH: /home/thiru/nzbd-admin
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up SSH key
-        run: |
-          mkdir -p ~/.ssh
-          echo "${{ secrets.SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "$SSH_PORT" -H "${{ secrets.HOST }}" >> ~/.ssh/known_hosts
-          cat >> ~/.ssh/config <<EOF
-          Host deploy-target
-            HostName ${{ secrets.HOST }}
-            User ${{ secrets.USERNAME }}
-            Port ${SSH_PORT}
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-          EOF
-
       # Fail early instead of letting PM2 crash-loop the frontend (react-router 7 and sass need Node >= 20.19).
-      - name: Check server prerequisites
+      - name: Check prerequisites
+        shell: bash -l {0}
         run: |
-          ssh deploy-target 'bash -lc "
-            set -e
-            command -v node >/dev/null || { echo Node.js is not installed; exit 1; }
-            command -v pm2  >/dev/null || { echo PM2 is not installed; exit 1; }
-            node -e \"const [a,b]=process.versions.node.split(\\\".\\\").map(Number); if (a<20||(a===20&&b<19)) { console.error(\\\"Node \\\"+process.version+\\\" is too old, need >= 20.19\\\"); process.exit(1) }\"
-            echo Node \$(node -v), PM2 \$(pm2 -v)
-          "'
+          command -v node >/dev/null || { echo "Node.js is not installed"; exit 1; }
+          command -v pm2  >/dev/null || { echo "PM2 is not installed"; exit 1; }
+          node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<20||(a===20&&b<19)) { console.error("Node "+process.version+" is too old, need >= 20.19"); process.exit(1) }'
+          echo "Node $(node -v), PM2 $(pm2 -v)"
 
       # Server-only files (.env, venv, node_modules, dist) are excluded so they survive --delete.
-      - name: Sync code to server
+      - name: Sync code to deploy folder
         run: |
-          ssh deploy-target "mkdir -p '$DEPLOY_PATH'"
-          rsync -az --delete \
+          mkdir -p "$DEPLOY_PATH"
+          rsync -a --delete \
             --exclude '.git/' \
             --exclude '.github/' \
             --exclude '.env' \
@@ -62,13 +45,19 @@ jobs:
             --exclude '__pycache__/' \
             --exclude 'frontend/node_modules/' \
             --exclude 'frontend/dist/' \
-            ./ "deploy-target:$DEPLOY_PATH/"
+            ./ "$DEPLOY_PATH/"
 
       - name: Run deploy script
+        shell: bash -l {0}
         run: |
-          ssh deploy-target "bash -lc 'cd \"$DEPLOY_PATH\" && chmod +x deploy_aws.sh && ./deploy_aws.sh --skip-pull'"
+          cd "$DEPLOY_PATH"
+          chmod +x deploy_aws.sh
+          ./deploy_aws.sh --skip-pull
 
       - name: Show PM2 status on failure
         if: failure()
+        shell: bash -l {0}
         run: |
-          ssh deploy-target 'bash -lc "pm2 status; pm2 logs nzbd-admin-frontend --lines 40 --nostream; pm2 logs nzbd-admin-backend --lines 40 --nostream"' || true
+          pm2 status || true
+          pm2 logs nzbd-admin-frontend --lines 40 --nostream || true
+          pm2 logs nzbd-admin-backend --lines 40 --nostream || true
