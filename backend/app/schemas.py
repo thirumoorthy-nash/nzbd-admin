@@ -27,6 +27,9 @@ class UserOut(BaseModel):
     is_active: bool
     email_verified: bool = False
     created_at: Optional[datetime] = None
+    last_login_at: Optional[datetime] = None
+    last_seen_at: Optional[datetime] = None
+    is_online: bool = False
 
 
 class UserListResponse(BaseModel):

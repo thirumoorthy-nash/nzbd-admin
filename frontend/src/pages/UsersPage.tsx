@@ -41,6 +41,21 @@ const headCellSx = {
 };
 const bodyCellSx = { py: 2, color: '#666', fontSize: '0.95rem' };
 const nowrapCellSx = { ...bodyCellSx, whiteSpace: 'nowrap' };
+const onlineDotSx = {
+  width: 8,
+  height: 8,
+  borderRadius: '50%',
+  bgcolor: '#22c55e',
+  animation: 'onlinePulse 2s ease-out infinite',
+  '@keyframes onlinePulse': {
+    '0%': { boxShadow: '0 0 0 0 rgba(34, 197, 94, 0.6)' },
+    '70%': { boxShadow: '0 0 0 6px rgba(34, 197, 94, 0)' },
+    '100%': { boxShadow: '0 0 0 0 rgba(34, 197, 94, 0)' },
+  },
+};
+
+// Re-fetch in the background so online indicators stay current
+const ONLINE_REFRESH_MS = 60_000;
 
 const fullName = (user: AdminUser) =>
   [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username;
@@ -51,6 +66,20 @@ const formatDate = (value?: string | null) => {
   return Number.isNaN(date.getTime())
     ? '—'
     : date.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
+const formatDateTime = (value?: string | null) => {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? null
+    : date.toLocaleString(undefined, {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 };
 
 const UsersPage: React.FC = () => {
@@ -76,6 +105,8 @@ const UsersPage: React.FC = () => {
 
   useEffect(() => {
     void loadUsers();
+    const timer = window.setInterval(() => void loadUsers(), ONLINE_REFRESH_MS);
+    return () => window.clearInterval(timer);
   }, [loadUsers]);
 
   const counts = useMemo(() => {
@@ -266,13 +297,14 @@ const UsersPage: React.FC = () => {
               border: '1px solid #e0e0e0',
             }}
           >
-            <Table sx={{ minWidth: 820 }}>
+            <Table sx={{ minWidth: 980 }}>
               <TableHead>
                 <TableRow>
                   <TableCell sx={headCellSx}>Name</TableCell>
                   <TableCell sx={headCellSx}>Email</TableCell>
                   <TableCell sx={headCellSx}>Company</TableCell>
-                  <TableCell sx={headCellSx}>Joined</TableCell>
+                  <TableCell sx={headCellSx}>Created At</TableCell>
+                  <TableCell sx={headCellSx}>Last Active</TableCell>
                   <TableCell sx={headCellSx}>Email Verified</TableCell>
                   <TableCell sx={headCellSx} align="center">
                     Active
@@ -282,13 +314,13 @@ const UsersPage: React.FC = () => {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
                       <CircularProgress sx={{ color: '#4d99cc' }} />
                     </TableCell>
                   </TableRow>
                 ) : filteredUsers.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} align="center" sx={{ py: 4, color: '#666' }}>
+                    <TableCell colSpan={7} align="center" sx={{ py: 4, color: '#666' }}>
                       No users found
                     </TableCell>
                   </TableRow>
@@ -324,6 +356,38 @@ const UsersPage: React.FC = () => {
                         <TableCell sx={bodyCellSx}>{user.email}</TableCell>
                         <TableCell sx={bodyCellSx}>{user.company_name || '—'}</TableCell>
                         <TableCell sx={nowrapCellSx}>{formatDate(user.created_at)}</TableCell>
+                        <TableCell sx={nowrapCellSx}>
+                          {user.is_online && (
+                            <Tooltip title="Active in the last 5 minutes">
+                              <Box
+                                sx={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 0.75,
+                                  mb: 0.5,
+                                  px: 1,
+                                  py: 0.25,
+                                  borderRadius: 999,
+                                  bgcolor: 'rgba(74, 222, 128, 0.15)',
+                                  color: '#15803d',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                <Box sx={onlineDotSx} />
+                                Online
+                              </Box>
+                            </Tooltip>
+                          )}
+                          <Box>
+                            {formatDateTime(user.last_seen_at ?? user.last_login_at) ?? 'Never'}
+                          </Box>
+                          {formatDateTime(user.last_login_at) && (
+                            <Typography sx={{ fontSize: '0.8rem', color: '#999' }}>
+                              Last login {formatDateTime(user.last_login_at)}
+                            </Typography>
+                          )}
+                        </TableCell>
                         <TableCell sx={nowrapCellSx}>
                           <Chip
                             label={user.email_verified ? 'Verified' : 'Pending'}

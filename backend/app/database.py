@@ -26,3 +26,8 @@ def admin_users_collection() -> AsyncIOMotorCollection:
         raise RuntimeError("MongoDB client is not initialised")
     return _client[settings.MONGODB_DB]["admin-users"]
 
+
+def user_sessions_collection() -> AsyncIOMotorCollection:
+    if _client is None:
+        raise RuntimeError("MongoDB client is not initialised")
+    return _client[settings.MONGODB_DB]["user_sessions"]

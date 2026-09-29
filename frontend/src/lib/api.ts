@@ -20,6 +20,9 @@ export interface AdminUser {
   is_active: boolean;
   email_verified: boolean;
   created_at?: string | null;
+  last_login_at?: string | null;
+  last_seen_at?: string | null;
+  is_online: boolean;
 }
 
 // Admin sessions live only for the browser tab

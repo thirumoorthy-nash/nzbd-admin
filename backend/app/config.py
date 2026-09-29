@@ -14,7 +14,7 @@ class Settings:
     MONGODB_DB: str = os.getenv("MONGODB_DB", "NZBD")
     ADMIN_JWT_SECRET: str = os.getenv("ADMIN_JWT_SECRET", "")
     ADMIN_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ADMIN_TOKEN_EXPIRE_MINUTES", "120"))
-    CORS_ALLOWED_ORIGINS: list[str] = _csv("CORS_ALLOWED_ORIGINS", "http://localhost:3001")
+    CORS_ALLOWED_ORIGINS: list[str] = _csv("CORS_ALLOWED_ORIGINS", "http://localhost:8080")
     JWT_ALGORITHM: str = "HS256"
 
 
