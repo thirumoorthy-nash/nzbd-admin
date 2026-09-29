@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 20
     env:
       # Directory the server runs from; holds backend/.env, venv, node_modules.
-      DEPLOY_PATH: /home/thiru/nzbd-admin
+      DEPLOY_PATH: /home/staging/nzbd-admin
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
