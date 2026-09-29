@@ -300,7 +300,7 @@ const UsersPage: React.FC = () => {
             <Table sx={{ minWidth: 980 }}>
               <TableHead>
                 <TableRow>
-                  <TableCell sx={headCellSx}>Name</TableCell>
+                  <TableCell sx={headCellSx}>Name Test</TableCell>
                   <TableCell sx={headCellSx}>Email</TableCell>
                   <TableCell sx={headCellSx}>Company</TableCell>
                   <TableCell sx={headCellSx}>Created At</TableCell>
