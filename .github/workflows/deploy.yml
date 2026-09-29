@@ -1,4 +1,4 @@
-name: Deploy to Production
+name: Deploy to Staging
 
 # Every push to main is deployed by the self-hosted runner on the server itself
 # (~/actions-runner), so no SSH or inbound port is needed.
@@ -10,7 +10,7 @@ on:
 
 # Never run two deploys at once.
 concurrency:
-  group: deploy-production
+  group: deploy-staging
   cancel-in-progress: false
 
 jobs:
