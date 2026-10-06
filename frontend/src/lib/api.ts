@@ -23,6 +23,7 @@ export interface AdminUser {
   last_login_at?: string | null;
   last_seen_at?: string | null;
   is_online: boolean;
+  notification_sent?: boolean | null;
 }
 
 // Admin sessions live only for the browser tab
@@ -90,10 +91,14 @@ export const fetchUsers = async (): Promise<AdminUser[]> => {
   return data.users;
 };
 
-export const setUserActive = async (userId: string, isActive: boolean): Promise<AdminUser> => {
+export const setUserActive = async (
+  userId: string,
+  isActive: boolean,
+  notify = false
+): Promise<AdminUser> => {
   const { data } = await api.patch<AdminUser>(
     `/users/${encodeURIComponent(userId)}/status`,
-    { is_active: isActive }
+    { is_active: isActive, notify }
   );
   return data;
 };

@@ -90,6 +90,7 @@ const UsersPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [confirmUser, setConfirmUser] = useState<AdminUser | null>(null);
+  const [activateUser, setActivateUser] = useState<AdminUser | null>(null);
 
   const loadUsers = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -126,12 +127,17 @@ const UsersPage: React.FC = () => {
     });
   }, [users, searchTerm, statusFilter]);
 
-  const applyStatus = async (user: AdminUser, isActive: boolean) => {
+  const applyStatus = async (user: AdminUser, isActive: boolean, notify = false) => {
     setPendingIds((prev) => new Set(prev).add(user.user_id));
     try {
-      const updated = await setUserActive(user.user_id, isActive);
+      const updated = await setUserActive(user.user_id, isActive, notify);
       setUsers((prev) => prev.map((u) => (u.user_id === updated.user_id ? updated : u)));
-      toast.success(`${fullName(updated)} is now ${updated.is_active ? 'active' : 'inactive'}`);
+      const statusMsg = `${fullName(updated)} is now ${updated.is_active ? 'active' : 'inactive'}`;
+      if (updated.notification_sent === false) {
+        toast.error(`${statusMsg}, but the notification email could not be sent`);
+      } else {
+        toast.success(updated.notification_sent ? `${statusMsg} · notification sent` : statusMsg);
+      }
     } catch (err) {
       toast.error(getErrorMessage(err, 'Failed to update user status'));
     } finally {
@@ -144,9 +150,14 @@ const UsersPage: React.FC = () => {
   };
 
   const handleToggle = (user: AdminUser) => {
-    // Deactivation locks the user out, so confirm it; reactivation is harmless
+    // Deactivation locks the user out, so confirm it; activation asks whether to notify
     if (user.is_active) setConfirmUser(user);
-    else void applyStatus(user, true);
+    else setActivateUser(user);
+  };
+
+  const handleActivate = (notify: boolean) => {
+    if (activateUser) void applyStatus(activateUser, true, notify);
+    setActivateUser(null);
   };
 
   const handleConfirm = () => {
@@ -487,6 +498,58 @@ const UsersPage: React.FC = () => {
             }}
           >
             Deactivate
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(activateUser)}
+        onClose={() => setActivateUser(null)}
+        PaperProps={{ sx: { borderRadius: 3, p: 1 } }}
+      >
+        <DialogTitle sx={{ color: '#1a1a1a', fontWeight: 600 }}>Activate user?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            <strong>{activateUser && fullName(activateUser)}</strong> will be able to sign in to
+            NashZero. Do you want to notify them by email at <strong>{activateUser?.email}</strong>?
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setActivateUser(null)}
+            sx={{ textTransform: 'none', color: '#666' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            onClick={() => handleActivate(false)}
+            variant="outlined"
+            sx={{
+              textTransform: 'none',
+              fontWeight: 600,
+              borderRadius: 10,
+              px: 3,
+              color: '#4d99cc',
+              borderColor: '#4d99cc',
+              '&:hover': { borderColor: '#3d89bc', bgcolor: 'rgba(232, 246, 255, 0.95)' },
+            }}
+          >
+            No, just activate
+          </Button>
+          <Button
+            onClick={() => handleActivate(true)}
+            variant="contained"
+            sx={{
+              textTransform: 'none',
+              fontWeight: 600,
+              borderRadius: 10,
+              px: 3,
+              bgcolor: '#4d99cc',
+              boxShadow: 'none',
+              '&:hover': { bgcolor: '#3d89bc', boxShadow: 'none' },
+            }}
+          >
+            Yes, notify user
           </Button>
         </DialogActions>
       </Dialog>

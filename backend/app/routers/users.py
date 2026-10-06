@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pymongo import ReturnDocument
 
 from app.database import user_sessions_collection, users_collection
+from app.mailer import send_activation_email
 from app.schemas import StatusUpdate, UserListResponse, UserOut
 from app.security import get_current_admin
 
@@ -115,4 +116,9 @@ async def update_user_status(
     if updated is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     sessions = await _session_times(user_id)
-    return _to_user_out(updated, sessions.get(user_id))
+    user = _to_user_out(updated, sessions.get(user_id))
+    # The status change stands even if the email fails; the UI reports it
+    if body.is_active and body.notify:
+        name = " ".join(filter(None, [user.first_name, user.last_name])) or user.username
+        user.notification_sent = await send_activation_email(user.email, name)
+    return user

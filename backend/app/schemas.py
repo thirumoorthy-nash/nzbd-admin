@@ -30,6 +30,8 @@ class UserOut(BaseModel):
     last_login_at: Optional[datetime] = None
     last_seen_at: Optional[datetime] = None
     is_online: bool = False
+    # Only set on a status update that asked to notify the user
+    notification_sent: Optional[bool] = None
 
 
 class UserListResponse(BaseModel):
@@ -39,6 +41,8 @@ class UserListResponse(BaseModel):
 
 class StatusUpdate(BaseModel):
     is_active: bool
+    # Email the user that their account is active (ignored when deactivating)
+    notify: bool = False
 
 
 LoginResponse.model_rebuild()
