@@ -12,6 +12,7 @@
 //   PORT       listen port (default: 8080)
 //   API_HOST   backend host (default: 127.0.0.1)
 //   API_PORT   backend port (default: 8090)
+//   API_BASE_URL  API prefix stripped before routing (default: /v1)
 //   DIST_DIR   build directory (default: ./dist next to this file)
 // =============================================================================
 import http from 'node:http';
@@ -24,6 +25,8 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 8080);
 const API_HOST = process.env.API_HOST || '127.0.0.1';
 const API_PORT = Number(process.env.API_PORT || 8090);
+// Prefix the SPA is built with (VITE_API_BASE_URL); stripped before routing
+const API_BASE_URL = (process.env.API_BASE_URL ?? '/v1').replace(/\/+$/, '');
 const DIST_DIR = path.resolve(
   process.env.DIST_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'dist'),
 );
@@ -263,6 +266,9 @@ if (!fs.existsSync(INDEX_FILE)) {
 
 const server = http.createServer((req, res) => {
   const started = Date.now();
+  if (API_BASE_URL && req.url?.startsWith(`${API_BASE_URL}/api/`)) {
+    req.url = req.url.slice(API_BASE_URL.length);
+  }
   const urlPath = (req.url || '/').split('?')[0];
 
   if (urlPath === '/api/admin' || urlPath.startsWith('/api/admin/')) return proxyApi(req, res, started);

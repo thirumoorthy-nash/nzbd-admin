@@ -47,7 +47,7 @@ export const session = {
   },
 };
 
-const api = axios.create({ baseURL: '/api/admin' });
+const api = axios.create({ baseURL: `${import.meta.env.VITE_API_BASE_URL ?? ''}/api/admin` });
 
 api.interceptors.request.use((config) => {
   const token = session.getToken();
