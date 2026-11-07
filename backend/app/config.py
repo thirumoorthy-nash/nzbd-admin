@@ -23,6 +23,12 @@ class Settings:
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
     SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "") or os.getenv("SMTP_USERNAME", "")
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+    # Main nzbd-backend API, used for invoices / credits (never written from here directly)
+    MAIN_API_BASE_URL: str = os.getenv("MAIN_API_BASE_URL", "http://localhost:8000").rstrip("/")
+    # Must equal PAYMENTS_ADMIN_SERVICE_KEY in nzbd-backend's .env (32+ chars)
+    MAIN_API_SERVICE_KEY: str = os.getenv("MAIN_API_SERVICE_KEY", "").strip()
+    # Optional comma-separated addresses copied on every invoice email (e.g. accounts@)
+    INVOICE_EMAIL_CC: list[str] = _csv("INVOICE_EMAIL_CC", "")
 
 
 settings = Settings()

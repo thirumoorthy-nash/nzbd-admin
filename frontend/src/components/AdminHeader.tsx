@@ -1,7 +1,7 @@
 import React from 'react';
 import { AppBar, Box, Button, Toolbar, Typography } from '@mui/material';
 import { Logout as LogoutIcon } from '@mui/icons-material';
-import { useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import nashMainLogo from '../assets/images/LOGO2.svg';
 import { session } from '../lib/api';
 
@@ -44,6 +44,28 @@ const AdminHeader: React.FC = () => {
         >
           Admin
         </Typography>
+        <Box component="nav" sx={{ display: 'flex', gap: 0.5, ml: 2 }}>
+          {[
+            { to: '/users', label: 'Users' },
+            { to: '/invoices', label: 'Invoices' },
+          ].map((item) => (
+            <Button
+              key={item.to}
+              component={NavLink}
+              to={item.to}
+              sx={{
+                color: '#666',
+                textTransform: 'none',
+                fontWeight: 600,
+                borderRadius: 10,
+                px: 2,
+                '&.active': { color: '#4d99cc', bgcolor: 'rgba(232, 246, 255, 0.95)' },
+              }}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </Box>
         <Box sx={{ flex: 1 }} />
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
           <Box
