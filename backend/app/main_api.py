@@ -1,4 +1,4 @@
-"""Client for the main nzbd-backend's admin-billing API (service-to-service).
+"""Client for the main nzbd-backend's admin APIs: invoices, and stopping a run (service-to-service).
 
 All credit and invoice logic lives in nzbd-backend; this portal never writes the
 payment or wallet collections itself. stdlib urllib keeps the dependency list unchanged.
@@ -19,6 +19,7 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _PREFIX = "/api/v1/payments/admin-billing"
+RUNS_PREFIX = "/api/v1/admin/runs"
 _TIMEOUT_S = 30
 
 
@@ -32,8 +33,10 @@ class MainApiResponse:
         return json.loads(self.body or b"null")
 
 
-def _request(method: str, path: str, payload: Any = None, params: dict[str, Any] | None = None) -> MainApiResponse:
-    url = f"{settings.MAIN_API_BASE_URL}{_PREFIX}{path}"
+def _request(
+    method: str, path: str, payload: Any = None, params: dict[str, Any] | None = None, prefix: str = _PREFIX
+) -> MainApiResponse:
+    url = f"{settings.MAIN_API_BASE_URL}{prefix}{path}"
     clean = {k: v for k, v in (params or {}).items() if v not in (None, "")}
     if clean:
         url = f"{url}?{urllib.parse.urlencode(clean)}"
@@ -58,15 +61,17 @@ def _detail(resp: MainApiResponse) -> Any:
     return body.get("detail") if isinstance(body, dict) else None
 
 
-async def call(method: str, path: str, payload: Any = None, params: dict[str, Any] | None = None) -> MainApiResponse:
+async def call(
+    method: str, path: str, payload: Any = None, params: dict[str, Any] | None = None, prefix: str = _PREFIX
+) -> MainApiResponse:
     """Call the main API; non-2xx answers are re-raised as HTTPException with the same detail."""
     if not settings.MAIN_API_SERVICE_KEY:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Invoices are not configured: set MAIN_API_BASE_URL and MAIN_API_SERVICE_KEY in the admin backend .env",
+            detail="The NZBD API is not configured: set MAIN_API_BASE_URL and MAIN_API_SERVICE_KEY in the admin backend .env",
         )
     try:
-        resp = await asyncio.to_thread(_request, method, path, payload, params)
+        resp = await asyncio.to_thread(_request, method, path, payload, params, prefix)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         logger.error("Main API %s %s failed: %s", method, path, exc)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="Cannot reach the NZBD API server")

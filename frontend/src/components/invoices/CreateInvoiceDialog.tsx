@@ -32,7 +32,9 @@ import {
   previewInvoice,
   sendInvoice,
 } from '../../lib/api';
-import { addDaysIso, formatCredits, formatMoney, pillInputSx, primaryButtonSx } from './invoiceUi';
+import { fullName, matchesUser } from '../../lib/users';
+import { tokens } from '../../theme';
+import { addDaysIso, formatCredits, formatMoney } from './invoiceUi';
 
 interface Props {
   open: boolean;
@@ -49,7 +51,6 @@ interface ServiceOption {
   line: InvoiceLineIn;
 }
 
-const fullName = (u: AdminUser) => [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username;
 const GSTIN_RE = /^[0-9A-Z]{15}$/;
 
 const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users, catalog }) => {
@@ -183,8 +184,8 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
   const currency = country === 'IN' ? 'INR' : 'USD';
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="md" PaperProps={{ sx: { borderRadius: 3, p: 1 } }}>
-      <DialogTitle sx={{ color: '#1a1a1a', fontWeight: 600 }}>New invoice</DialogTitle>
+    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="md">
+      <DialogTitle>New invoice</DialogTitle>
       <DialogContent>
         {catalog && !catalog.bank_configured && (
           <Alert severity="warning" sx={{ mb: 2 }}>
@@ -202,26 +203,20 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
               filterOptions={(opts, state) => {
                 const t = state.inputValue.trim().toLowerCase();
                 if (!t) return opts.slice(0, 50);
-                return opts
-                  .filter((u) =>
-                    [fullName(u), u.username, u.email, u.company_name, u.user_id]
-                      .filter(Boolean)
-                      .some((f) => String(f).toLowerCase().includes(t))
-                  )
-                  .slice(0, 50);
+                return opts.filter((u) => matchesUser(u, t)).slice(0, 50);
               }}
               renderOption={(props, u) => (
                 <li {...props} key={u.user_id}>
                   <Box>
-                    <Typography sx={{ fontSize: '0.9rem', color: '#1a1a1a' }}>{fullName(u)}</Typography>
-                    <Typography sx={{ fontSize: '0.8rem', color: '#666' }}>
+                    <Typography sx={{ fontSize: '0.9rem', color: tokens.ink }}>{fullName(u)}</Typography>
+                    <Typography sx={{ fontSize: '0.8rem', color: tokens.inkMuted }}>
                       {u.email}
                       {u.company_name ? ` · ${u.company_name}` : ''}
                     </Typography>
                   </Box>
                 </li>
               )}
-              renderInput={(params) => <TextField {...params} label="Customer" sx={pillInputSx} />}
+              renderInput={(params) => <TextField {...params} label="Customer" />}
             />
 
             <ToggleButtonGroup
@@ -229,7 +224,7 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
               size="small"
               value={type}
               onChange={(_, v: InvoicePurchaseType | null) => v && setType(v)}
-              sx={{ flexWrap: 'wrap', '& .MuiToggleButton-root': { textTransform: 'none', fontWeight: 600, color: '#666', '&.Mui-selected': { bgcolor: 'rgba(232, 246, 255, 0.95)', color: '#4d99cc' } } }}
+              sx={{ flexWrap: 'wrap' }}
             >
               <ToggleButton value="credits">Custom credits</ToggleButton>
               <ToggleButton value="bundle">Plan</ToggleButton>
@@ -242,7 +237,6 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
               label="Billing country"
               value={country}
               onChange={(e) => setCountry(e.target.value as 'IN' | 'US')}
-              sx={pillInputSx}
               helperText={country === 'IN' ? `Invoiced in INR with ${Math.round((catalog?.gst_rate ?? 0.18) * 100)}% GST` : 'Invoiced in USD, no GST'}
             >
               <MenuItem value="IN">India (INR)</MenuItem>
@@ -250,7 +244,7 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
             </TextField>
 
             {type === 'bundle' && (
-              <TextField select label="Plan" value={planId} onChange={(e) => setPlanId(e.target.value)} sx={pillInputSx}>
+              <TextField select label="Plan" value={planId} onChange={(e) => setPlanId(e.target.value)}>
                 {(catalog?.plans ?? []).map((p) => (
                   <MenuItem key={p.plan_id} value={p.plan_id}>
                     {p.name} · {formatCredits(p.credits)} · ${p.price_usd.toLocaleString()}
@@ -259,7 +253,7 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
               </TextField>
             )}
             {type === 'topup' && (
-              <TextField select label="Top-up" value={topupId} onChange={(e) => setTopupId(e.target.value)} sx={pillInputSx}>
+              <TextField select label="Top-up" value={topupId} onChange={(e) => setTopupId(e.target.value)}>
                 {(catalog?.topups ?? []).map((t) => (
                   <MenuItem key={t.topup_id} value={t.topup_id}>
                     {t.name} · {formatCredits(t.credits)} · ${t.price_usd.toLocaleString()}
@@ -277,20 +271,20 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
                 getOptionLabel={(o) => o.label}
                 isOptionEqualToValue={(a, b) => a.key === b.key}
                 renderInput={(params) => (
-                  <TextField {...params} label="Services / packs" helperText="Credits are scoped to these services" sx={pillInputSx} />
+                  <TextField {...params} label="Services / packs" helperText="Credits are scoped to these services" />
                 )}
               />
             )}
             {type === 'credits' && (
               <>
-                <Box sx={{ display: 'flex', gap: 2 }}>
+                <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2 }}>
                   <TextField
                     label="Credits"
                     type="number"
                     value={credits}
                     onChange={(e) => setCredits(e.target.value)}
                     inputProps={{ min: 1, step: 1 }}
-                    sx={{ ...pillInputSx, flex: 1 }}
+                    sx={{ flex: 1 }}
                   />
                   <TextField
                     label={`Price before tax (${currency})`}
@@ -298,7 +292,7 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     inputProps={{ min: 0, step: 0.01 }}
-                    sx={{ ...pillInputSx, flex: 1 }}
+                    sx={{ flex: 1 }}
                   />
                 </Box>
                 <TextField
@@ -307,7 +301,6 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   inputProps={{ maxLength: 120 }}
-                  sx={pillInputSx}
                 />
               </>
             )}
@@ -320,17 +313,16 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
                 error={gstinInvalid}
                 helperText={gstinInvalid ? 'GSTIN must be 15 letters/digits' : ' '}
                 inputProps={{ maxLength: 15 }}
-                sx={pillInputSx}
               />
             )}
-            <Box sx={{ display: 'flex', gap: 2 }}>
+            <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2 }}>
               <TextField
                 label="Due date"
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
                 InputLabelProps={{ shrink: true }}
-                sx={{ ...pillInputSx, flex: 1 }}
+                sx={{ flex: 1 }}
               />
             </Box>
             <TextField
@@ -340,29 +332,28 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
               multiline
               minRows={2}
               inputProps={{ maxLength: 1000 }}
-              sx={pillInputSx}
             />
           </Box>
 
           <Box
             sx={{
-              border: '1px solid #e0e0e0',
-              borderRadius: 3,
+              border: `1px solid ${tokens.line}`,
+              borderRadius: tokens.radiusMd,
               p: 2.5,
-              bgcolor: '#fafcfe',
+              bgcolor: tokens.surfaceSoft,
               alignSelf: 'start',
               display: 'flex',
               flexDirection: 'column',
               gap: 1,
             }}
           >
-            <Typography sx={{ fontWeight: 600, color: '#1a1a1a', mb: 0.5 }}>Summary</Typography>
+            <Typography sx={{ fontWeight: 600, color: tokens.ink, mb: 0.5 }}>Summary</Typography>
             {!draft ? (
-              <Typography sx={{ color: '#999', fontSize: '0.9rem' }}>
+              <Typography sx={{ color: tokens.inkSubtle, fontSize: '0.9rem' }}>
                 Choose a customer and what to invoice to see the total.
               </Typography>
             ) : previewing && !preview ? (
-              <CircularProgress size={20} sx={{ color: '#4d99cc' }} />
+              <CircularProgress size={20} />
             ) : previewError ? (
               <Alert severity="error">{previewError}</Alert>
             ) : preview ? (
@@ -370,10 +361,10 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
                 {preview.lines.map((ln, i) => (
                   <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
                     <Box>
-                      <Typography sx={{ fontSize: '0.9rem', color: '#1a1a1a' }}>{ln.label}</Typography>
-                      {ln.detail && <Typography sx={{ fontSize: '0.8rem', color: '#666' }}>{ln.detail}</Typography>}
+                      <Typography sx={{ fontSize: '0.9rem', color: tokens.ink }}>{ln.label}</Typography>
+                      {ln.detail && <Typography sx={{ fontSize: '0.8rem', color: tokens.inkMuted }}>{ln.detail}</Typography>}
                     </Box>
-                    <Typography sx={{ fontSize: '0.9rem', color: '#1a1a1a', whiteSpace: 'nowrap' }}>
+                    <Typography sx={{ fontSize: '0.9rem', color: tokens.ink, whiteSpace: 'nowrap' }}>
                       {formatMoney(preview.currency, ln.amount)}
                     </Typography>
                   </Box>
@@ -384,16 +375,16 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
                   ...(preview.discount > 0 ? [['Founding discount', -preview.discount] as [string, number]] : []),
                   ...(preview.tax > 0 ? [[`GST @ ${Math.round((preview.gst_rate ?? 0) * 100)}%`, preview.tax] as [string, number]] : []),
                 ].map(([k, v]) => (
-                  <Box key={String(k)} sx={{ display: 'flex', justifyContent: 'space-between', color: '#666', fontSize: '0.9rem' }}>
+                  <Box key={String(k)} sx={{ display: 'flex', justifyContent: 'space-between', color: tokens.inkMuted, fontSize: '0.9rem' }}>
                     <span>{k}</span>
                     <span>{formatMoney(preview.currency, Number(v))}</span>
                   </Box>
                 ))}
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#1a1a1a', mt: 0.5 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: tokens.ink, mt: 0.5 }}>
                   <span>Total due</span>
                   <span>{formatMoney(preview.currency, preview.total)}</span>
                 </Box>
-                <Alert severity="info" icon={false} sx={{ mt: 1, bgcolor: 'rgba(232, 246, 255, 0.95)', color: '#1a1a1a' }}>
+                <Alert severity="info" icon={false} sx={{ mt: 1, bgcolor: tokens.accentSoft, color: tokens.ink }}>
                   <strong>{formatCredits(preview.credits)}</strong>
                   {preview.scoped ? ' (scoped to the selected services)' : ''} will be added when you record the payment.
                 </Alert>
@@ -404,18 +395,17 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2, flexWrap: 'wrap', gap: 1 }}>
         <FormControlLabel
-          control={<Checkbox checked={sendNow} onChange={(e) => setSendNow(e.target.checked)} sx={{ '&.Mui-checked': { color: '#4d99cc' } }} />}
-          label={<Typography sx={{ fontSize: '0.9rem', color: '#666' }}>Email the proforma to {customer?.email ?? 'the customer'} now</Typography>}
+          control={<Checkbox checked={sendNow} onChange={(e) => setSendNow(e.target.checked)} />}
+          label={<Typography sx={{ fontSize: '0.9rem', color: tokens.inkMuted }}>Email the proforma to {customer?.email ?? 'the customer'} now</Typography>}
           sx={{ mr: 'auto' }}
         />
-        <Button onClick={onClose} disabled={saving} sx={{ textTransform: 'none', color: '#666' }}>
+        <Button onClick={onClose} disabled={saving}>
           Cancel
         </Button>
         <Button
           onClick={() => void handleCreate()}
           variant="contained"
           disabled={!draft || !preview || previewing || saving || gstinInvalid || catalog?.bank_configured === false}
-          sx={primaryButtonSx}
         >
           {saving ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : sendNow ? 'Create & send' : 'Create invoice'}
         </Button>

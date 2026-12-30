@@ -33,6 +33,27 @@ jobs:
           node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<20||(a===20&&b<19)) { console.error("Node "+process.version+" is too old, need >= 20.19"); process.exit(1) }'
           echo "Node $(node -v), PM2 $(pm2 -v)"
 
+      - name: Test backend
+        working-directory: backend
+        env:
+          PYTHON_DOTENV_DISABLED: '1'
+          ADMIN_JWT_SECRET: local-ci-signing-key-only
+          MONGODB_URI: mongodb://127.0.0.1:1
+        run: |
+          test_venv="$(mktemp -d "$RUNNER_TEMP/nzbd-admin-tests.XXXXXX")"
+          trap 'rm -rf -- "$test_venv"' EXIT
+          python3 -m venv "$test_venv"
+          "$test_venv/bin/python" -m pip install -r requirements.txt
+          "$test_venv/bin/python" -m unittest discover -s tests
+
+      - name: Test and build frontend
+        working-directory: frontend
+        shell: bash -l {0}
+        run: |
+          npm ci --include=dev
+          node --test tests/*.test.js
+          npm run build
+
       # Server-only files (.env, venv, node_modules, dist) are excluded so they survive --delete.
       - name: Sync code to deploy folder
         run: |
@@ -41,6 +62,8 @@ jobs:
             --exclude '.git/' \
             --exclude '.github/' \
             --exclude '.env' \
+            --include '.env.example' \
+            --exclude '.env.*' \
             --exclude 'backend/venv/' \
             --exclude '__pycache__/' \
             --exclude 'frontend/node_modules/' \
@@ -48,6 +71,8 @@ jobs:
             ./ "$DEPLOY_PATH/"
 
       - name: Run deploy script
+        env:
+          ADMIN_TLS_PROXY: ${{ vars.ADMIN_TLS_PROXY }}
         shell: bash -l {0}
         run: |
           cd "$DEPLOY_PATH"

@@ -1,4 +1,4 @@
-from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorCollection
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorCollection, AsyncIOMotorDatabase
 
 from app.config import settings
 
@@ -13,6 +13,12 @@ def connect() -> None:
 def close() -> None:
     if _client is not None:
         _client.close()
+
+
+def main_database() -> AsyncIOMotorDatabase:
+    if _client is None:
+        raise RuntimeError("MongoDB client is not initialised")
+    return _client[settings.MONGODB_DB]
 
 
 def users_collection() -> AsyncIOMotorCollection:

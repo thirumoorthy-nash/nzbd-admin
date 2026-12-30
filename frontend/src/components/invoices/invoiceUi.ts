@@ -1,6 +1,7 @@
 import type { Invoice, InvoiceStatus } from '../../lib/api';
+import type { Tone } from '../../theme';
 
-// Shared invoice formatting and styles (mirrors UsersPage look)
+// Shared invoice formatting
 
 export const formatMoney = (currency: string, amount: number | null | undefined) => {
   if (amount === null || amount === undefined || Number.isNaN(amount)) return '—';
@@ -41,56 +42,16 @@ export const isOverdue = (invoice: Invoice) =>
   Boolean(invoice.due_date) &&
   String(invoice.due_date) < todayIso();
 
-export const STATUS_STYLE: Record<InvoiceStatus | 'overdue', { label: string; color: string; bg: string }> = {
-  draft: { label: 'Not sent', color: '#666', bg: '#f1f1f1' },
-  sent: { label: 'Awaiting payment', color: '#b45309', bg: '#fef3c7' },
-  overdue: { label: 'Overdue', color: '#b91c1c', bg: '#fee2e2' },
-  processing: { label: 'Processing', color: '#4d99cc', bg: 'rgba(232, 246, 255, 0.95)' },
-  paid: { label: 'Paid', color: '#15803d', bg: '#dcfce7' },
-  cancelled: { label: 'Cancelled', color: '#999', bg: '#f5f5f5' },
-  refunded: { label: 'Refunded', color: '#7c3aed', bg: '#ede9fe' },
-  failed: { label: 'Failed', color: '#999', bg: '#f5f5f5' },
+export const STATUS_STYLE: Record<InvoiceStatus | 'overdue', { label: string; tone: Tone }> = {
+  draft: { label: 'Not sent', tone: 'neutral' },
+  sent: { label: 'Awaiting payment', tone: 'warn' },
+  overdue: { label: 'Overdue', tone: 'danger' },
+  processing: { label: 'Processing', tone: 'info' },
+  paid: { label: 'Paid', tone: 'ok' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  refunded: { label: 'Refunded', tone: 'info' },
+  failed: { label: 'Failed', tone: 'neutral' },
 };
-
-export const pillInputSx = {
-  '& .MuiOutlinedInput-root': {
-    borderRadius: 2,
-    '& fieldset': { borderColor: '#e0e0e0' },
-    '&:hover fieldset': { borderColor: '#d0d0d0' },
-    '&.Mui-focused fieldset': { borderColor: '#4d99cc', borderWidth: '1px' },
-  },
-  '& .MuiInputLabel-root.Mui-focused': { color: '#4d99cc' },
-};
-
-export const primaryButtonSx = {
-  textTransform: 'none',
-  fontWeight: 600,
-  borderRadius: 10,
-  px: 3,
-  bgcolor: '#4d99cc',
-  boxShadow: 'none',
-  '&:hover': { bgcolor: '#3d89bc', boxShadow: 'none' },
-} as const;
-
-export const outlinedButtonSx = {
-  textTransform: 'none',
-  fontWeight: 600,
-  borderRadius: 10,
-  px: 3,
-  color: '#4d99cc',
-  borderColor: '#4d99cc',
-  '&:hover': { borderColor: '#3d89bc', bgcolor: 'rgba(232, 246, 255, 0.95)' },
-} as const;
-
-export const dangerButtonSx = {
-  textTransform: 'none',
-  fontWeight: 600,
-  borderRadius: 10,
-  px: 3,
-  bgcolor: '#1a1a1a',
-  boxShadow: 'none',
-  '&:hover': { bgcolor: '#333', boxShadow: 'none' },
-} as const;
 
 export const TRANSFER_MODES: { value: string; label: string }[] = [
   { value: 'neft', label: 'NEFT' },

@@ -1,4 +1,5 @@
 import axios, { AxiosError } from 'axios';
+import type { ServerHistory, ServerRange, ServerSnapshot } from './serverTypes';
 
 const TOKEN_KEY = 'nzbd-admin:token';
 const ADMIN_KEY = 'nzbd-admin:admin';
@@ -95,6 +96,11 @@ export const login = async (username: string, password: string) => {
   );
   session.save(data.access_token, data.admin);
   return data.admin;
+};
+
+export const logout = async (): Promise<void> => {
+  await api.post('/auth/logout', undefined, { timeout: 8000 });
+  session.clear();
 };
 
 export const fetchUsers = async (): Promise<AdminUser[]> => {
@@ -251,3 +257,86 @@ export const downloadInvoicePdf = async (orderId: string): Promise<void> => {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
+
+// ── User activity ───────────────────────────────────────────────────────────
+
+export type ActivityStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'replaced' | 'other';
+export type ActivityPhase = 'context' | 'massing' | 'passive' | 'active' | 'other';
+export type ActivityView = 'all' | 'active' | 'failed';
+
+export interface RunRef {
+  source: string;
+  run_id: string;
+}
+
+export interface ActivityItem {
+  id: string;
+  source: string;
+  user_id: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  phase: ActivityPhase;
+  trigger: string;
+  choice?: string | null;
+  status: ActivityStatus;
+  raw_status: string;
+  stage?: string | null;
+  progress_pct?: number | null;
+  error?: string | null;
+  started_at?: string | null;
+  updated_at?: string | null;
+  finished_at?: string | null;
+  details: Record<string, string>;
+  /** Set while the run can be stopped */
+  stop?: RunRef | null;
+}
+
+export interface ActivityList {
+  items: ActivityItem[];
+  truncated: boolean;
+  unavailable: string[];
+}
+
+export interface ActivityFilters {
+  userId: string | null;
+  view: ActivityView;
+  phase: 'all' | Exclude<ActivityPhase, 'other'>;
+  days: number;
+}
+
+export const fetchActivity = async ({ userId, view, phase, days }: ActivityFilters): Promise<ActivityList> =>
+  (await api.get<ActivityList>('/activity', { params: { user_id: userId ?? undefined, view, phase, days } })).data;
+
+export const stopRun = async (run: RunRef): Promise<{ run_id: string; status: 'stopped' | 'stopping' }> =>
+  (await api.post('/activity/stop', run)).data;
+
+export async function fetchServerSnapshot(signal: AbortSignal): Promise<ServerSnapshot | null> {
+  return (await api.get<ServerSnapshot | null>('/server/snapshot', { signal })).data;
+}
+
+export async function fetchServerHistory(range: ServerRange, signal: AbortSignal): Promise<ServerHistory> {
+  return (await api.get<ServerHistory>('/server/history', { params: { range }, signal })).data;
+}
+
+export interface AdminAuditItem {
+  id: string;
+  admin_id: string | null;
+  admin_name: string | null;
+  action: string;
+  target: string | null;
+  at: string;
+  result: 'pending' | 'succeeded' | 'failed' | 'partial';
+  ip: string | null;
+}
+
+export interface AuditFilters {
+  action: string;
+  result: string;
+  admin_id: string;
+  target: string;
+}
+
+export async function fetchAdminAudit(filters: AuditFilters, before: string | null, signal: AbortSignal) {
+  const params = Object.fromEntries(Object.entries({ ...filters, before }).filter(([, value]) => value));
+  return (await api.get<{ items: AdminAuditItem[]; next_before: string | null }>('/audit', { params, signal })).data;
+}

@@ -45,6 +45,7 @@
 #   APP_NAME        PM2 name of the API (default: nzbd-admin-backend)
 #   FRONTEND_NAME   PM2 name of the frontend (default: nzbd-admin-frontend)
 #   FRONTEND_PORT   frontend listen port (default: 8080)
+#   ADMIN_TLS_PROXY  bind frontend to loopback behind a local TLS proxy (default: 0)
 #   WORKERS         uvicorn workers (default: 2)
 # =============================================================================
 set -euo pipefail
@@ -56,6 +57,7 @@ FRONTEND_DIR="$SCRIPT_DIR/frontend"
 APP_NAME="${APP_NAME:-nzbd-admin-backend}"
 FRONTEND_NAME="${FRONTEND_NAME:-nzbd-admin-frontend}"
 FRONTEND_PORT="${FRONTEND_PORT:-8080}"
+ADMIN_TLS_PROXY="${ADMIN_TLS_PROXY:-0}"
 WORKERS="${WORKERS:-2}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
 
@@ -233,17 +235,22 @@ build_frontend() {
 
 deploy_frontend() {
   pm2_remove "$FRONTEND_NAME"
-  remove_nginx_site
+  local frontend_host=0.0.0.0
+  if [[ "$ADMIN_TLS_PROXY" == 1 ]]; then
+    frontend_host=127.0.0.1
+  else
+    remove_nginx_site
+  fi
 
-  log "Starting $FRONTEND_NAME on 0.0.0.0:${FRONTEND_PORT} (api -> 127.0.0.1:${API_PORT})"
-  HOST=0.0.0.0 PORT="$FRONTEND_PORT" API_HOST=127.0.0.1 API_PORT="$API_PORT" \
+  log "Starting $FRONTEND_NAME on ${frontend_host}:${FRONTEND_PORT} (api -> 127.0.0.1:${API_PORT})"
+  ADMIN_TLS_PROXY="$ADMIN_TLS_PROXY" HOST="$frontend_host" PORT="$FRONTEND_PORT" API_HOST=127.0.0.1 API_PORT="$API_PORT" \
     pm2 start "$FRONTEND_DIR/server.js" \
       --name "$FRONTEND_NAME" \
       --cwd "$FRONTEND_DIR" \
       --time
 
   wait_for_health "$FRONTEND_NAME" "http://127.0.0.1:${FRONTEND_PORT}/"
-  open_firewall
+  if [[ "$ADMIN_TLS_PROXY" != 1 ]]; then open_firewall; fi
 }
 
 echo ""

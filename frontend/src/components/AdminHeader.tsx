@@ -1,9 +1,18 @@
 import React from 'react';
-import { AppBar, Box, Button, Toolbar, Typography } from '@mui/material';
+import { Alert, AppBar, Box, Button, Snackbar, Toolbar, Typography } from '@mui/material';
 import { Logout as LogoutIcon } from '@mui/icons-material';
 import { NavLink, useNavigate } from 'react-router-dom';
 import nashMainLogo from '../assets/images/LOGO2.svg';
-import { session } from '../lib/api';
+import { getErrorMessage, logout, session } from '../lib/api';
+import { tokens, toneSx } from '../theme';
+
+const NAV = [
+  { to: '/users', label: 'Users' },
+  { to: '/activity', label: 'Activity' },
+  { to: '/invoices', label: 'Invoices' },
+  { to: '/server', label: 'Server' },
+  { to: '/audit', label: 'Audit log' },
+];
 
 const getInitials = (value: string) => {
   const parts = value.trim().split(/\s+/).filter(Boolean);
@@ -15,92 +24,81 @@ const AdminHeader: React.FC = () => {
   const admin = session.getAdmin();
   const name = admin?.username || 'Admin';
 
-  const handleLogout = () => {
-    session.clear();
-    navigate('/login', { replace: true });
+  const [signingOut, setSigningOut] = React.useState(false);
+  const [logoutError, setLogoutError] = React.useState('');
+
+  const handleLogout = async () => {
+    setSigningOut(true);
+    setLogoutError('');
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } catch (error) {
+      setLogoutError(getErrorMessage(error, 'Sign-out failed. Try again.'));
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   return (
     <AppBar
       position="fixed"
       elevation={0}
-      sx={{ bgcolor: '#fff', borderBottom: '1px solid #e0e0e0', boxShadow: 'none' }}
+      sx={{ bgcolor: tokens.surface, borderBottom: `1px solid ${tokens.line}`, height: 'var(--header-height)' }}
     >
-      <Toolbar sx={{ minHeight: 'calc(var(--header-height) - 1rem) !important', gap: 2 }}>
+      <Toolbar
+        sx={{
+          minHeight: 'var(--header-height) !important',
+          px: { xs: 2, md: 4 },
+          columnGap: 2,
+          flexWrap: { xs: 'wrap', sm: 'nowrap' },
+          alignContent: 'center',
+        }}
+      >
         <Box component="img" src={nashMainLogo} alt="NashZero" sx={{ height: 42 }} />
         <Typography
-          sx={{
-            color: '#4d99cc',
-            fontWeight: 600,
-            fontSize: '0.8rem',
-            textTransform: 'uppercase',
-            letterSpacing: '0.06em',
-            px: 1.25,
-            py: 0.5,
-            borderRadius: 10,
-            border: '1px solid rgba(77,153,204,0.38)',
-            bgcolor: 'rgba(232, 246, 255, 0.9)',
-          }}
+          sx={{ ...toneSx.info, fontWeight: 700, fontSize: '0.8rem', px: 1.25, py: 0.5, borderRadius: tokens.radiusSm }}
         >
           Admin
         </Typography>
-        <Box component="nav" sx={{ display: 'flex', gap: 0.5, ml: 2 }}>
-          {[
-            { to: '/users', label: 'Users' },
-            { to: '/invoices', label: 'Invoices' },
-          ].map((item) => (
+        <Box component="nav" aria-label="Admin pages" sx={{ display: 'flex', gap: 0.5, order: { xs: 1, sm: 0 }, width: { xs: '100%', sm: 'auto' }, overflowX: 'auto', minWidth: 0 }}>
+          {NAV.map((item) => (
             <Button
               key={item.to}
               component={NavLink}
               to={item.to}
-              sx={{
-                color: '#666',
-                textTransform: 'none',
-                fontWeight: 600,
-                borderRadius: 10,
-                px: 2,
-                '&.active': { color: '#4d99cc', bgcolor: 'rgba(232, 246, 255, 0.95)' },
-              }}
+              sx={{ px: { xs: 1, sm: 2 }, minWidth: { xs: 0, sm: 64 }, flexShrink: 0, whiteSpace: 'nowrap', '&.active': { color: tokens.ink, bgcolor: tokens.accentSoft } }}
             >
               {item.label}
             </Button>
           ))}
         </Box>
-        <Box sx={{ flex: 1 }} />
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, ml: 'auto' }}>
           <Box
             aria-hidden="true"
             sx={{
-              width: 34,
-              height: 34,
+              ...toneSx.info,
+              width: 36,
+              height: 36,
               borderRadius: '50%',
-              display: 'flex',
+              display: { xs: 'none', md: 'flex' },
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#0f172a',
               fontSize: 12,
-              fontWeight: 800,
-              background: 'linear-gradient(135deg, rgba(255,255,255,0.95), rgba(218,238,252,0.8))',
-              border: '1px solid rgba(77,153,204,0.38)',
-              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255,255,255,0.9)',
+              fontWeight: 700,
             }}
           >
             {getInitials(name)}
           </Box>
-          <Typography
-            sx={{ color: '#1a1a1a', fontSize: '0.9rem', display: { xs: 'none', sm: 'block' } }}
-          >
-            {name}
-          </Typography>
-          <Button
-            onClick={handleLogout}
-            startIcon={<LogoutIcon fontSize="small" />}
-            sx={{ color: '#4d99cc', textTransform: 'none', fontWeight: 600, ml: 1 }}
-          >
-            Sign out
+          <Typography sx={{ color: tokens.ink, fontSize: '0.9rem', display: { xs: 'none', md: 'block' } }}>{name}</Typography>
+          <Button disabled={signingOut} onClick={handleLogout} startIcon={<LogoutIcon fontSize="small" />} sx={{ color: tokens.danger }}>
+            {signingOut ? 'Signing out…' : 'Sign out'}
           </Button>
         </Box>
       </Toolbar>
+      <Snackbar open={Boolean(logoutError)} autoHideDuration={6000} onClose={() => setLogoutError('')}>
+        <Alert severity="error" onClose={() => setLogoutError('')}>{logoutError}</Alert>
+      </Snackbar>
     </AppBar>
   );
 };

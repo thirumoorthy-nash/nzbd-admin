@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import smtplib
+import ssl
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -11,17 +12,19 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 
-def _send_html_email(to_email: str, subject: str, html_content: str) -> None:
+def _send_html_email(to_email: str | list[str], subject: str, html_content: str) -> None:
     # Mirrors nzbd-backend's send_html_email (STARTTLS + login)
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = settings.SMTP_FROM_EMAIL
-    msg["To"] = to_email
+    msg["To"] = to_email if isinstance(to_email, str) else "undisclosed-recipients:;"
     msg.attach(MIMEText(html_content, "html"))
     with smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=30) as server:
-        server.starttls()
+        server.starttls(context=ssl.create_default_context())
         server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-        server.sendmail(settings.SMTP_FROM_EMAIL, to_email, msg.as_string())
+        refused = server.sendmail(settings.SMTP_FROM_EMAIL, to_email, msg.as_string())
+        if refused:
+            logger.warning("SMTP rejected %d recipient(s)", len(refused))
 
 
 def _activation_email(name: str, login_url: str) -> str:
@@ -135,3 +138,17 @@ async def send_invoice_email(
     except Exception:
         logger.exception("Failed to send %s email for %s to %s", kind, invoice.get("order_id"), to_email)
         return False
+
+
+async def send_server_alert(recipients: list[str], lines: list[str]) -> None:
+    if not settings.SMTP_USERNAME or not settings.SMTP_PASSWORD or not settings.SMTP_FROM_EMAIL:
+        logger.warning("Server alert delivery skipped because SMTP credentials are unavailable")
+        return
+    items = "".join(f"<li>{escape(line)}</li>" for line in lines)
+    try:
+        await asyncio.to_thread(
+            _send_html_email, recipients, "NZBD server alert", f"<ul>{items}</ul>",
+        )
+    except Exception as error:
+        # SMTP exceptions can contain the message or recipient. Record the class only.
+        logger.warning("Server alert delivery failed (%s)", type(error).__name__)

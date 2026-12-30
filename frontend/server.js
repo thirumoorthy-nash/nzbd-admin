@@ -8,6 +8,7 @@
 // Only Node built-ins, so production needs no extra packages.
 //
 // Env:
+//   ADMIN_TLS_PROXY=1  accept proxied HTTPS API traffic from a local TLS proxy
 //   HOST       bind address (default: 0.0.0.0)
 //   PORT       listen port (default: 8080)
 //   API_HOST   backend host (default: 127.0.0.1)
@@ -17,11 +18,13 @@
 // =============================================================================
 import http from 'node:http';
 import fs from 'node:fs';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-const HOST = process.env.HOST || '0.0.0.0';
+const TLS_PROXY = process.env.ADMIN_TLS_PROXY === '1';
+const HOST = TLS_PROXY ? '127.0.0.1' : process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 8080);
 const API_HOST = process.env.API_HOST || '127.0.0.1';
 const API_PORT = Number(process.env.API_PORT || 8090);
@@ -32,8 +35,7 @@ const DIST_DIR = path.resolve(
 );
 const INDEX_FILE = path.join(DIST_DIR, 'index.html');
 
-// Same limits nginx enforced: login 10/min (burst 5), rest of the API 10/s (burst 20)
-const LOGIN_LIMIT = { windowMs: 60_000, max: 15 };
+// Edge burst protection. The API enforces shared MongoDB sign-in budgets.
 const API_LIMIT = { windowMs: 1_000, max: 30 };
 const MAX_BODY_BYTES = 1024 * 1024;
 const PROXY_TIMEOUT_MS = 60_000;
@@ -98,8 +100,19 @@ setInterval(() => {
 }, 60_000).unref();
 
 // ── Helpers ─────────────────────────────────────────────────
-function clientIp(req) {
+function peerIp(req) {
   return (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
+function trustedHttps(req) {
+  return TLS_PROXY && peerIp(req) === '127.0.0.1'
+    && req.headers['x-forwarded-proto'] === 'https'
+    && typeof req.headers['x-forwarded-for'] === 'string'
+    && isIP(req.headers['x-forwarded-for']) !== 0;
+}
+
+function clientIp(req) {
+  return trustedHttps(req) ? req.headers['x-forwarded-for'] : peerIp(req);
 }
 
 function sendJson(res, status, body) {
@@ -115,14 +128,17 @@ function sendJson(res, status, body) {
 
 function log(req, status, started) {
   const ms = Date.now() - started;
-  console.log(`${clientIp(req)} ${req.method} ${req.url} ${status} ${ms}ms`);
+  console.log(`${clientIp(req)} ${req.method} ${(req.url || '/').split('?')[0]} ${status} ${ms}ms`);
 }
 
 // ── API proxy ───────────────────────────────────────────────
 function proxyApi(req, res, started) {
+  if (TLS_PROXY && !trustedHttps(req)) {
+    sendJson(res, 403, { detail: 'HTTPS proxy required' });
+    return log(req, 403, started);
+  }
   const ip = clientIp(req);
-  const isLogin = req.url.split('?')[0] === '/api/admin/auth/login';
-  if (rateLimited(`${isLogin ? 'login' : 'api'}:${ip}`, isLogin ? LOGIN_LIMIT : API_LIMIT)) {
+  if (rateLimited(ip, API_LIMIT)) {
     sendJson(res, 429, { detail: 'Too many requests' });
     return log(req, 429, started);
   }
@@ -135,12 +151,12 @@ function proxyApi(req, res, started) {
 
   const headers = {};
   for (const [name, value] of Object.entries(req.headers)) {
-    if (!HOP_BY_HOP.has(name.toLowerCase())) headers[name] = value;
+    if (!HOP_BY_HOP.has(name) && name !== 'forwarded' && !name.startsWith('x-forwarded-')) headers[name] = value;
   }
-  // This server is the edge, so client-sent forwarding headers are not trusted
+  // Pass only the connection's identity or the verified local proxy's single-hop identity.
   headers['x-forwarded-for'] = ip;
   headers['x-real-ip'] = ip;
-  headers['x-forwarded-proto'] = 'http';
+  headers['x-forwarded-proto'] = trustedHttps(req) ? 'https' : 'http';
   headers['x-forwarded-host'] = req.headers.host || '';
 
   const upstream = http.request(
@@ -266,6 +282,7 @@ if (!fs.existsSync(INDEX_FILE)) {
 
 const server = http.createServer((req, res) => {
   const started = Date.now();
+  if (trustedHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   if (API_BASE_URL && req.url?.startsWith(`${API_BASE_URL}/api/`)) {
     req.url = req.url.slice(API_BASE_URL.length);
   }
@@ -283,7 +300,7 @@ server.headersTimeout = 30_000;
 server.requestTimeout = 90_000;
 
 server.listen(PORT, HOST, () => {
-  console.log(`NZBD Admin frontend on http://${HOST}:${PORT} (api -> ${API_HOST}:${API_PORT}, dist ${DIST_DIR})`);
+  console.log(`NZBD Admin frontend on http://${HOST}:${server.address().port} (api -> ${API_HOST}:${API_PORT}, dist ${DIST_DIR})`);
 });
 
 function shutdown(signal) {

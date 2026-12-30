@@ -25,13 +25,11 @@ import {
   sendInvoice,
   TransferMode,
 } from '../../lib/api';
+import { tokens } from '../../theme';
 import {
-  dangerButtonSx,
   formatCredits,
   formatMoney,
   invoiceNumber,
-  pillInputSx,
-  primaryButtonSx,
   todayIso,
   TRANSFER_MODES,
 } from './invoiceUi';
@@ -41,8 +39,6 @@ interface ActionProps {
   onClose: () => void;
   onDone: (invoice: Invoice) => void;
 }
-
-const checkboxSx = { '&.Mui-checked': { color: '#4d99cc' } };
 
 // ── Record payment (grants the invoice's credits) ───────────────────────────
 
@@ -112,14 +108,14 @@ export const RecordPaymentDialog: React.FC<ActionProps> = ({ invoice, onClose, o
   };
 
   return (
-    <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: 3, p: 1 } }}>
-      <DialogTitle sx={{ color: '#1a1a1a', fontWeight: 600 }}>Record payment</DialogTitle>
+    <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Record payment</DialogTitle>
       <DialogContent>
-        <Box sx={{ border: '1px solid #e0e0e0', borderRadius: 2, p: 2, mb: 2, bgcolor: '#fafcfe' }}>
-          <Typography sx={{ fontWeight: 600, color: '#1a1a1a' }}>
+        <Box sx={{ border: `1px solid ${tokens.line}`, borderRadius: tokens.radiusSm, p: 2, mb: 2, bgcolor: tokens.surfaceSoft }}>
+          <Typography sx={{ fontWeight: 600, color: tokens.ink }}>
             {invoice.customer.name} · {invoice.label}
           </Typography>
-          <Typography sx={{ color: '#666', fontSize: '0.9rem' }}>
+          <Typography sx={{ color: tokens.inkMuted, fontSize: '0.9rem' }}>
             {invoiceNumber(invoice)} · Amount due <strong>{formatMoney(invoice.currency, invoice.total)}</strong> ·
             Reference {invoice.reference}
           </Typography>
@@ -145,9 +141,8 @@ export const RecordPaymentDialog: React.FC<ActionProps> = ({ invoice, onClose, o
               onChange={(e) => setReference(e.target.value)}
               inputProps={{ maxLength: 120 }}
               autoFocus
-              sx={pillInputSx}
             />
-            <Box sx={{ display: 'flex', gap: 2 }}>
+            <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2 }}>
               <TextField
                 label="Paid on"
                 type="date"
@@ -157,7 +152,7 @@ export const RecordPaymentDialog: React.FC<ActionProps> = ({ invoice, onClose, o
                 inputProps={{ max: todayIso() }}
                 error={futureDate}
                 helperText={futureDate ? 'Cannot be in the future' : ' '}
-                sx={{ ...pillInputSx, flex: 1 }}
+                sx={{ flex: 1 }}
               />
               <TextField
                 select
@@ -165,7 +160,7 @@ export const RecordPaymentDialog: React.FC<ActionProps> = ({ invoice, onClose, o
                 value={mode}
                 onChange={(e) => setMode(e.target.value as TransferMode)}
                 helperText=" "
-                sx={{ ...pillInputSx, flex: 1 }}
+                sx={{ flex: 1 }}
               >
                 {TRANSFER_MODES.map((m) => (
                   <MenuItem key={m.value} value={m.value}>
@@ -180,14 +175,13 @@ export const RecordPaymentDialog: React.FC<ActionProps> = ({ invoice, onClose, o
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               inputProps={{ min: 0, step: 0.01 }}
-              sx={pillInputSx}
             />
             {mismatch && (
               <Alert severity="warning">
                 Received {formatMoney(invoice.currency, received)} but the invoice total is{' '}
                 {formatMoney(invoice.currency, invoice.total)}.
                 <FormControlLabel
-                  control={<Checkbox size="small" checked={acceptMismatch} onChange={(e) => setAcceptMismatch(e.target.checked)} sx={checkboxSx} />}
+                  control={<Checkbox size="small" checked={acceptMismatch} onChange={(e) => setAcceptMismatch(e.target.checked)} />}
                   label="Accept the difference (e.g. bank charges) and still add the full credits"
                   sx={{ display: 'flex', mt: 0.5 }}
                 />
@@ -200,12 +194,11 @@ export const RecordPaymentDialog: React.FC<ActionProps> = ({ invoice, onClose, o
               multiline
               minRows={2}
               inputProps={{ maxLength: 1000 }}
-              sx={pillInputSx}
             />
             <FormControlLabel
-              control={<Checkbox checked={notify} onChange={(e) => setNotify(e.target.checked)} sx={checkboxSx} />}
+              control={<Checkbox checked={notify} onChange={(e) => setNotify(e.target.checked)} />}
               label={
-                <Typography sx={{ fontSize: '0.9rem', color: '#666' }}>
+                <Typography sx={{ fontSize: '0.9rem', color: tokens.inkMuted }}>
                   Email the paid invoice to {invoice.customer.email ?? 'the customer'}
                 </Typography>
               }
@@ -217,16 +210,15 @@ export const RecordPaymentDialog: React.FC<ActionProps> = ({ invoice, onClose, o
         <Button
           onClick={confirming ? () => setConfirming(false) : onClose}
           disabled={saving}
-          sx={{ textTransform: 'none', color: '#666' }}
         >
           {confirming ? 'Back' : 'Cancel'}
         </Button>
         {confirming ? (
-          <Button onClick={() => void submit()} variant="contained" disabled={saving} sx={primaryButtonSx}>
+          <Button onClick={() => void submit()} variant="contained" disabled={saving}>
             {saving ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : `Yes, add ${formatCredits(invoice.credits)}`}
           </Button>
         ) : (
-          <Button onClick={() => setConfirming(true)} variant="contained" disabled={!valid} sx={primaryButtonSx}>
+          <Button onClick={() => setConfirming(true)} variant="contained" disabled={!valid}>
             Continue
           </Button>
         )}
@@ -268,8 +260,8 @@ export const SendInvoiceDialog: React.FC<ActionProps> = ({ invoice, onClose, onD
   };
 
   return (
-    <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: 3, p: 1 } }}>
-      <DialogTitle sx={{ color: '#1a1a1a', fontWeight: 600 }}>
+    <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle>
         {paid ? 'Email paid invoice' : invoice.sent_count ? 'Resend proforma invoice' : 'Send proforma invoice'}
       </DialogTitle>
       <DialogContent>
@@ -284,7 +276,6 @@ export const SendInvoiceDialog: React.FC<ActionProps> = ({ invoice, onClose, onD
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             error={email !== '' && !emailValid}
-            sx={pillInputSx}
           />
           <TextField
             label="Message (optional)"
@@ -293,15 +284,14 @@ export const SendInvoiceDialog: React.FC<ActionProps> = ({ invoice, onClose, onD
             multiline
             minRows={3}
             inputProps={{ maxLength: 2000 }}
-            sx={pillInputSx}
           />
         </Box>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={onClose} disabled={saving} sx={{ textTransform: 'none', color: '#666' }}>
+        <Button onClick={onClose} disabled={saving}>
           Cancel
         </Button>
-        <Button onClick={() => void submit()} variant="contained" disabled={!emailValid || saving} sx={primaryButtonSx}>
+        <Button onClick={() => void submit()} variant="contained" disabled={!emailValid || saving}>
           {saving ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : 'Send'}
         </Button>
       </DialogActions>
@@ -340,8 +330,8 @@ export const CancelInvoiceDialog: React.FC<ActionProps> = ({ invoice, onClose, o
   };
 
   return (
-    <Dialog open onClose={saving ? undefined : onClose} PaperProps={{ sx: { borderRadius: 3, p: 1 } }}>
-      <DialogTitle sx={{ color: '#1a1a1a', fontWeight: 600 }}>Cancel invoice?</DialogTitle>
+    <Dialog open onClose={saving ? undefined : onClose}>
+      <DialogTitle>Cancel invoice?</DialogTitle>
       <DialogContent>
         <DialogContentText sx={{ mb: 2 }}>
           {invoiceNumber(invoice)} for <strong>{invoice.customer.name}</strong> (
@@ -355,14 +345,13 @@ export const CancelInvoiceDialog: React.FC<ActionProps> = ({ invoice, onClose, o
           fullWidth
           autoFocus
           inputProps={{ maxLength: 500 }}
-          sx={pillInputSx}
         />
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={onClose} disabled={saving} sx={{ textTransform: 'none', color: '#666' }}>
+        <Button onClick={onClose} disabled={saving}>
           Keep invoice
         </Button>
-        <Button onClick={() => void submit()} variant="contained" disabled={reason.trim().length < 3 || saving} sx={dangerButtonSx}>
+        <Button onClick={() => void submit()} variant="contained" disabled={reason.trim().length < 3 || saving} color="error">
           {saving ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : 'Cancel invoice'}
         </Button>
       </DialogActions>

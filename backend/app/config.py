@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -14,6 +15,22 @@ class Settings:
     MONGODB_DB: str = os.getenv("MONGODB_DB", "NZBD")
     ADMIN_JWT_SECRET: str = os.getenv("ADMIN_JWT_SECRET", "")
     ADMIN_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ADMIN_TOKEN_EXPIRE_MINUTES", "120"))
+    SERVER_MONITOR_DB_PATH: Path = Path(os.getenv(
+        "SERVER_MONITOR_DB_PATH", str(Path.home() / ".local/state/nzbd-admin/server-monitor.sqlite3"),
+    )).expanduser().resolve()
+    SERVER_MONITOR_PM2_HOME: Path = Path(os.getenv(
+        "SERVER_MONITOR_PM2_HOME", os.getenv("PM2_HOME", str(Path.home() / ".pm2")),
+    )).expanduser()
+
+    SERVER_ALERTS_ENABLED: bool = os.getenv("SERVER_ALERTS_ENABLED", "0") == "1"
+    SERVER_ALERT_RECIPIENTS: list[str] = _csv("SERVER_ALERT_RECIPIENTS", "")
+    SERVER_ALERT_SERVICES: list[str] = _csv("SERVER_ALERT_SERVICES", "")
+    SERVER_ALERT_CPU_PERCENT: float = float(os.getenv("SERVER_ALERT_CPU_PERCENT", "90"))
+    SERVER_ALERT_RAM_PERCENT: float = float(os.getenv("SERVER_ALERT_RAM_PERCENT", "90"))
+    SERVER_ALERT_DISK_PERCENT: float = float(os.getenv("SERVER_ALERT_DISK_PERCENT", "90"))
+    SERVER_ALERT_SUSTAIN_SECONDS: int = int(os.getenv("SERVER_ALERT_SUSTAIN_SECONDS", "300"))
+    SERVER_ALERT_REPEAT_SECONDS: int = int(os.getenv("SERVER_ALERT_REPEAT_SECONDS", "1800"))
+
     CORS_ALLOWED_ORIGINS: list[str] = _csv("CORS_ALLOWED_ORIGINS", "http://localhost:8080")
     JWT_ALGORITHM: str = "HS256"
     # Same SMTP account nzbd-backend uses for its emails

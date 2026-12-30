@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pymongo import ReturnDocument
 
+from app.admin_audit import audit_action
 from app.database import user_sessions_collection, users_collection
 from app.mailer import send_activation_email
 from app.schemas import StatusUpdate, UserListResponse, UserOut
@@ -105,20 +106,23 @@ async def list_users(_: dict[str, Any] = Depends(get_current_admin)) -> UserList
 async def update_user_status(
     user_id: str,
     body: StatusUpdate,
-    _: dict[str, Any] = Depends(get_current_admin),
+    request: Request,
+    admin: dict[str, Any] = Depends(get_current_admin),
 ) -> UserOut:
-    updated = await users_collection().find_one_and_update(
-        {"user_id": user_id},
-        {"$set": {"is_active": body.is_active, "updated_at": datetime.now(timezone.utc)}},
-        projection=_PROJECTION,
-        return_document=ReturnDocument.AFTER,
-    )
-    if updated is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    sessions = await _session_times(user_id)
-    user = _to_user_out(updated, sessions.get(user_id))
-    # The status change stands even if the email fails; the UI reports it
-    if body.is_active and body.notify:
-        name = " ".join(filter(None, [user.first_name, user.last_name])) or user.username
-        user.notification_sent = await send_activation_email(user.email, name)
-    return user
+    action = "user.activate" if body.is_active else "user.deactivate"
+    async with audit_action(request, admin, action, user_id) as audit:
+        updated = await users_collection().find_one_and_update(
+            {"user_id": user_id},
+            {"$set": {"is_active": body.is_active, "updated_at": datetime.now(timezone.utc)}},
+            projection=_PROJECTION,
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        sessions = await _session_times(user_id)
+        user = _to_user_out(updated, sessions.get(user_id))
+        # The status change stands even if the email fails; the UI reports it
+        if body.is_active and body.notify:
+            name = " ".join(filter(None, [user.first_name, user.last_name])) or user.username
+            user.notification_sent = await send_activation_email(user.email, name)
+        return user
