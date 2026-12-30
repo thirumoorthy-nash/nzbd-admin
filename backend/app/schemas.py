@@ -5,15 +5,22 @@ from pydantic import BaseModel, Field
 
 
 class LoginResponse(BaseModel):
-    access_token: str
+    # Without a token, ``mfa_challenge`` must be exchanged with a two-factor code first
+    access_token: Optional[str] = None
     token_type: str = "bearer"
-    admin: "AdminInfo"
+    admin: Optional["AdminInfo"] = None
+    mfa_challenge: Optional[str] = None
 
 
 class AdminInfo(BaseModel):
     admin_id: str
     username: str
     email: str
+    role: str = "owner"
+    permissions: list[str] = []
+    mfa_enabled: bool = False
+    # Every page but Security is refused until two-factor sign-in is set up
+    mfa_required: bool = False
 
 
 class UserOut(BaseModel):
@@ -36,7 +43,25 @@ class UserOut(BaseModel):
 
 class UserListResponse(BaseModel):
     users: list[UserOut]
+    # Users matching the search and status, on all pages
     total: int
+    # Users matching the search, by status
+    counts: dict[str, int]
+
+
+class UserSession(BaseModel):
+    created_at: Optional[datetime] = None
+    last_seen_at: Optional[datetime] = None
+    status: Optional[str] = None
+    ip_address: Optional[str] = None
+    user_agent: Optional[str] = None
+    ended_reason: Optional[str] = None
+
+
+class UserDetail(BaseModel):
+    user: UserOut
+    # Newest first
+    sessions: list[UserSession]
 
 
 class StatusUpdate(BaseModel):
@@ -77,6 +102,8 @@ class ActivityItem(BaseModel):
     started_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
+    # A failed run only: the first later run of the same thing that ended with a result
+    later_run_id: Optional[str] = None
     # Technical fields for debugging: run ID, model, request ID, worker
     details: dict[str, str] = {}
     # Set while the run can be stopped from here

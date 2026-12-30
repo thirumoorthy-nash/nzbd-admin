@@ -11,6 +11,10 @@ export const STATUS: Record<ActivityStatus, { label: string; tone: Tone }> = {
   other: { label: 'Unknown', tone: 'neutral' },
 };
 
+/** Each attempt keeps its own record, so a retry that worked is shown on the failed one. */
+export const statusOf = (item: ActivityItem): { label: string; tone: Tone } =>
+  item.status === 'failed' && item.later_run_id ? { label: 'Failed, later run succeeded', tone: 'warn' } : STATUS[item.status];
+
 export const PHASE: Record<ActivityPhase, string> = {
   context: 'Context',
   massing: 'Massing',

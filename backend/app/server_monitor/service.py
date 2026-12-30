@@ -15,10 +15,12 @@ from typing import TypeVar
 
 from pymongo.errors import PyMongoError
 
+from app.config import settings
 from app.database import main_database, user_sessions_collection
 from app.mailer import send_server_alert
 from app.routers.users import ONLINE_WINDOW
-from app.server_monitor.alerts import AlertSettings, claim_transitions
+from app.server_monitor.alerts import AlertSettings, claim_transitions, due_alerts, finish_alerts
+from app.server_monitor.app_checks import AppChecks
 from app.server_monitor.host import HostSampler
 from app.server_monitor.models import RunOwner
 from app.server_monitor.store import SampleStore, WriterLease
@@ -142,6 +144,16 @@ async def _sleep_or_stop(stop: asyncio.Event, seconds: float) -> None:
         pass
 
 
+async def deliver_alerts(path: Path, recipients: list[str]) -> None:
+    try:
+        rows = await asyncio.to_thread(due_alerts, path, int(time.time() * 1000))
+        if rows:
+            sent = await send_server_alert(recipients, [line for _, line in rows])
+            await asyncio.to_thread(finish_alerts, path, [row_id for row_id, _ in rows], int(time.time() * 1000), sent)
+    except sqlite3.Error:
+        logger.warning("Queued server alerts could not be read or updated")
+
+
 async def sample_server(store: SampleStore, pids_dir: Path, stop: asyncio.Event) -> None:
     try:
         alert_settings = AlertSettings.from_env()
@@ -161,6 +173,9 @@ async def sample_server(store: SampleStore, pids_dir: Path, stop: asyncio.Event)
             continue
 
         delivery: asyncio.Task | None = None
+        checks = AppChecks()
+        # Only the elected worker checks, alerts and sends the outside heartbeat.
+        checking = asyncio.create_task(checks.run()) if alert_settings or settings.SERVER_HEARTBEAT_URL else None
         try:
             await asyncio.to_thread(store.initialize)
             sampler = await asyncio.to_thread(HostSampler, pids_dir)
@@ -174,12 +189,11 @@ async def sample_server(store: SampleStore, pids_dir: Path, stop: asyncio.Event)
                 await asyncio.to_thread(store.append, snapshot)
                 if alert_settings:
                     try:
-                        events = await asyncio.to_thread(
-                            claim_transitions, store.path, snapshot, alert_settings,
-                            delivery is None or delivery.done(),
+                        await asyncio.to_thread(
+                            claim_transitions, store.path, snapshot, alert_settings, checks.observations(),
                         )
-                        if events:
-                            delivery = asyncio.create_task(send_server_alert(alert_settings.recipients, events))
+                        if delivery is None or delivery.done():
+                            delivery = asyncio.create_task(deliver_alerts(store.path, alert_settings.recipients))
                     except sqlite3.Error:
                         logger.warning("Server alert state could not be recorded")
                 await _sleep_or_stop(stop, max(0, SAMPLE_SECONDS - (time.monotonic() - started)))
@@ -193,6 +207,9 @@ async def sample_server(store: SampleStore, pids_dir: Path, stop: asyncio.Event)
         finally:
             # Graceful shutdown waits for the in-flight sample before closing the election FD.
             try:
+                if checking is not None:
+                    checking.cancel()
+                    await asyncio.gather(checking, return_exceptions=True)
                 if delivery is not None:
                     await delivery
             finally:

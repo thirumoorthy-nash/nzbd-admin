@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import axios from 'axios';
 import {
   Alert,
   Box,
@@ -12,7 +13,7 @@ import {
 import { Lock, Person, Visibility, VisibilityOff } from '@mui/icons-material';
 import { Navigate, useNavigate } from 'react-router-dom';
 import logo from '../assets/images/LOGO2.svg';
-import { getErrorMessage, login, session } from '../lib/api';
+import { getErrorMessage, login, session, verifyMfa } from '../lib/api';
 import { cardSx, tokens } from '../theme';
 
 const SignIn: React.FC = () => {
@@ -22,6 +23,8 @@ const SignIn: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState('');
 
   if (session.getToken()) return <Navigate to="/users" replace />;
 
@@ -30,10 +33,15 @@ const SignIn: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      await login(username.trim(), password);
-      navigate('/users', { replace: true });
+      const result = challenge ? await verifyMfa(challenge, code.trim()) : await login(username.trim(), password);
+      if (result.mfa_challenge) setChallenge(result.mfa_challenge);
+      else navigate(result.admin?.mfa_required ? '/security' : '/users', { replace: true });
     } catch (err) {
-      setError(getErrorMessage(err, 'Sign in failed. Please try again.'));
+      if (challenge && axios.isAxiosError(err) && err.response?.status === 401) {
+        setChallenge(null);
+        setCode('');
+        setError('The sign-in took too long. Enter your password again.');
+      } else setError(getErrorMessage(err, 'Sign in failed. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -53,10 +61,12 @@ const SignIn: React.FC = () => {
         <Box sx={{ p: 3 }}>
           <Box component="img" src={logo} alt="NashZero" sx={{ height: 42, mb: 2 }} />
           <Typography component="h1" sx={{ fontWeight: 700, color: tokens.ink, fontSize: '1.5rem' }}>
-            Admin sign in
+            {challenge ? 'Two-factor code' : 'Admin sign in'}
           </Typography>
           <Typography sx={{ color: tokens.inkMuted, fontSize: '0.95rem' }}>
-            Only accounts with admin access can sign in.
+            {challenge
+              ? 'Enter the 6-digit code from your authenticator app, or a recovery code.'
+              : 'Only accounts with admin access can sign in.'}
           </Typography>
         </Box>
 
@@ -71,6 +81,19 @@ const SignIn: React.FC = () => {
                 {error}
               </Alert>
             )}
+            {challenge ? (
+              <TextField
+                key="code"
+                label="Code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+                InputLabelProps={{ required: false }}
+                autoFocus
+                autoComplete="one-time-code"
+                slotProps={{ htmlInput: { maxLength: 40 } }}
+              />
+            ) : (<>
             <TextField
               label="Username or email"
               variant="outlined"
@@ -117,6 +140,7 @@ const SignIn: React.FC = () => {
                 ),
               }}
             />
+            </>)}
             <Button type="submit" variant="contained" disabled={loading} sx={{ py: 1.25 }}>
               {loading ? <CircularProgress size={24} sx={{ color: '#fff' }} /> : 'Sign in'}
             </Button>

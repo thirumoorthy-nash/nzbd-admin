@@ -10,6 +10,9 @@
 #   5. Starts the frontend server (frontend/server.js) with PM2 on
 #      0.0.0.0:$FRONTEND_PORT. It serves the build and proxies /api/admin/
 #      to the API, so nginx is not used for the admin panel.
+#   Each new version is first started on a spare port. If it is not healthy there, the
+#   deploy stops and the running version is left alone. If it fails after the switch,
+#   the last version that worked is started again from $STATE_DIR/last-good.
 #   6. Saves the PM2 process list and registers PM2 to start on boot
 #      (pm2 startup), and installs pm2-logrotate so logs do not grow forever.
 #
@@ -47,6 +50,9 @@
 #   FRONTEND_PORT   frontend listen port (default: 8080)
 #   ADMIN_TLS_PROXY  bind frontend to loopback behind a local TLS proxy (default: 0)
 #   WORKERS         uvicorn workers (default: 2)
+#   CHECK_PORT      spare loopback port for checking a new version (default: 18090)
+#   STATE_DIR       where the last working version is kept
+#                   (default: ~/.local/state/nzbd-admin)
 # =============================================================================
 set -euo pipefail
 
@@ -60,6 +66,9 @@ FRONTEND_PORT="${FRONTEND_PORT:-8080}"
 ADMIN_TLS_PROXY="${ADMIN_TLS_PROXY:-0}"
 WORKERS="${WORKERS:-2}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
+CHECK_PORT="${CHECK_PORT:-18090}"
+STATE_DIR="${STATE_DIR:-$HOME/.local/state/nzbd-admin}"
+LAST_GOOD="$STATE_DIR/last-good"
 
 SKIP_PULL=false
 DEPLOY_BACKEND=true
@@ -72,7 +81,7 @@ for arg in "$@"; do
     --backend-only)  DEPLOY_FRONTEND=false ;;
     --frontend-only) DEPLOY_BACKEND=false ;;
     --no-install)    INSTALL_DEPS=false ;;
-    -h|--help)       sed -n '2,48p' "$0"; exit 0 ;;
+    -h|--help)       sed -n '2,56p' "$0"; exit 0 ;;
     *) echo "Unknown flag: $arg" >&2; exit 1 ;;
   esac
 done
@@ -114,6 +123,34 @@ git_pull() {
   ok "At commit $(git rev-parse --short HEAD)"
 }
 
+# check_new_version <name> <url> <command...>
+# Runs the command as a child, waits until it is healthy, then stops it.
+check_new_version() {
+  local name="$1" url="$2" pid elapsed=0 healthy=false output
+  shift 2
+  if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${CHECK_PORT}/"; then
+    die "Port $CHECK_PORT is in use. Set CHECK_PORT to a free port."
+  fi
+  output="$(mktemp)"
+  log "Checking the new $name on port $CHECK_PORT"
+  "$@" >"$output" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null && [[ "$elapsed" -lt "$HEALTH_TIMEOUT" ]]; do
+    if curl -sf --max-time 5 "$url" >/dev/null 2>&1; then healthy=true; break; fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  if [[ "$healthy" != true ]]; then
+    tail -n 60 "$output" >&2
+    rm -f "$output"
+    die "The new $name does not start. The running version was not changed."
+  fi
+  rm -f "$output"
+  ok "The new $name starts"
+}
+
 # wait_for_health <pm2 name> <url>
 wait_for_health() {
   local name="$1" url="$2"
@@ -122,7 +159,8 @@ wait_for_health() {
   until curl -sf "$url" >/dev/null 2>&1; do
     if [[ "$elapsed" -ge "$HEALTH_TIMEOUT" ]]; then
       pm2 logs "$name" --lines 60 --nostream || true
-      die "$name did not become healthy within ${HEALTH_TIMEOUT}s"
+      echo "[$(date '+%H:%M:%S')] ERROR: $name did not become healthy within ${HEALTH_TIMEOUT}s" >&2
+      return 1
     fi
     sleep 2
     elapsed=$((elapsed + 2))
@@ -195,6 +233,48 @@ ensure_logrotate() {
   ok "pm2-logrotate installed (10M per file, 14 kept)"
 }
 
+# start_backend <dir holding app/>
+start_backend() {
+  pm2_remove "$APP_NAME"
+  # Bound to localhost: only the frontend server should reach the API.
+  log "Starting $APP_NAME on 127.0.0.1:${API_PORT}"
+  pm2 start "$BACKEND_DIR/venv/bin/uvicorn" \
+    --name "$APP_NAME" \
+    --interpreter none \
+    --cwd "$1" \
+    --time \
+    -- app.main:app --host 127.0.0.1 --port "$API_PORT" \
+       --workers "$WORKERS" --proxy-headers --forwarded-allow-ips 127.0.0.1 || return 1
+  wait_for_health "$APP_NAME" "http://127.0.0.1:${API_PORT}/api/admin/health"
+}
+
+# save_last_good <backend|frontend> <file or folder...>
+# The new copy is complete before it replaces the old one.
+save_last_good() {
+  local part="$1"
+  shift
+  mkdir -p "$LAST_GOOD"
+  chmod 700 "$STATE_DIR"
+  rm -rf "$LAST_GOOD/$part.new"
+  mkdir "$LAST_GOOD/$part.new"
+  cp -a "$@" "$LAST_GOOD/$part.new/"
+  rm -rf "$LAST_GOOD/$part"
+  mv "$LAST_GOOD/$part.new" "$LAST_GOOD/$part"
+  ok "Saved this $part as the last working version"
+}
+
+restore_backend() {
+  local old="$LAST_GOOD/backend"
+  [[ -d "$old/app" ]] || die "$APP_NAME failed and no earlier version is saved"
+  log "Going back to the last working $APP_NAME"
+  # The settings stay in one place; the copy only links to them.
+  ln -sfn "$BACKEND_DIR/.env" "$old/.env"
+  [[ "$INSTALL_DEPS" != true ]] || "$BACKEND_DIR/venv/bin/pip" install --quiet -r "$old/requirements.txt"
+  start_backend "$old" || die "The last working $APP_NAME did not start either. Check: pm2 logs $APP_NAME"
+  pm2 save
+  die "The new $APP_NAME failed after the switch. The last working version is running again."
+}
+
 deploy_backend() {
   [[ -f "$BACKEND_DIR/.env" ]] || die "backend/.env not found. Copy backend/.env.example and set ADMIN_JWT_SECRET, MONGODB_URI, PORT."
   cd "$BACKEND_DIR"
@@ -207,19 +287,16 @@ deploy_backend() {
     ok "Backend dependencies installed"
   fi
 
-  pm2_remove "$APP_NAME"
+  # The check must not sample the host, send alerts or ping the outside monitor.
+  check_new_version "$APP_NAME" "http://127.0.0.1:${CHECK_PORT}/api/admin/health" \
+    env SERVER_ALERTS_ENABLED=0 SERVER_HEARTBEAT_URL= SERVER_MONITOR_DB_PATH="$(mktemp -d)/check.sqlite3" \
+    "$BACKEND_DIR/venv/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port "$CHECK_PORT"
 
-  # Bound to localhost: only the frontend server should reach the API.
-  log "Starting $APP_NAME on 127.0.0.1:${API_PORT}"
-  pm2 start "$BACKEND_DIR/venv/bin/uvicorn" \
-    --name "$APP_NAME" \
-    --interpreter none \
-    --cwd "$BACKEND_DIR" \
-    --time \
-    -- app.main:app --host 127.0.0.1 --port "$API_PORT" \
-       --workers "$WORKERS" --proxy-headers --forwarded-allow-ips 127.0.0.1
-
-  wait_for_health "$APP_NAME" "http://127.0.0.1:${API_PORT}/api/admin/health"
+  if start_backend "$BACKEND_DIR"; then
+    save_last_good backend "$BACKEND_DIR/app" "$BACKEND_DIR/requirements.txt"
+  else
+    restore_backend
+  fi
 }
 
 build_frontend() {
@@ -229,27 +306,40 @@ build_frontend() {
     npm ci --include=dev
   fi
   log "Building frontend..."
-  npm run build
+  # The running server reads dist, so the new build replaces it only after it was checked.
+  npm run build -- --outDir dist-next --emptyOutDir
+  check_new_version "$FRONTEND_NAME" "http://127.0.0.1:${CHECK_PORT}/" \
+    env HOST=127.0.0.1 PORT="$CHECK_PORT" DIST_DIR="$FRONTEND_DIR/dist-next" node "$FRONTEND_DIR/server.js"
+  rm -rf dist
+  mv dist-next dist
   ok "Frontend built at $FRONTEND_DIR/dist"
 }
 
-deploy_frontend() {
-  pm2_remove "$FRONTEND_NAME"
+# start_frontend <dir holding server.js and dist/>
+start_frontend() {
   local frontend_host=0.0.0.0
-  if [[ "$ADMIN_TLS_PROXY" == 1 ]]; then
-    frontend_host=127.0.0.1
-  else
-    remove_nginx_site
-  fi
-
+  [[ "$ADMIN_TLS_PROXY" != 1 ]] || frontend_host=127.0.0.1
+  pm2_remove "$FRONTEND_NAME"
   log "Starting $FRONTEND_NAME on ${frontend_host}:${FRONTEND_PORT} (api -> 127.0.0.1:${API_PORT})"
   ADMIN_TLS_PROXY="$ADMIN_TLS_PROXY" HOST="$frontend_host" PORT="$FRONTEND_PORT" API_HOST=127.0.0.1 API_PORT="$API_PORT" \
-    pm2 start "$FRONTEND_DIR/server.js" \
+    pm2 start "$1/server.js" \
       --name "$FRONTEND_NAME" \
-      --cwd "$FRONTEND_DIR" \
-      --time
-
+      --cwd "$1" \
+      --time || return 1
   wait_for_health "$FRONTEND_NAME" "http://127.0.0.1:${FRONTEND_PORT}/"
+}
+
+deploy_frontend() {
+  if [[ "$ADMIN_TLS_PROXY" != 1 ]]; then remove_nginx_site; fi
+  if start_frontend "$FRONTEND_DIR"; then
+    save_last_good frontend "$FRONTEND_DIR/dist" "$FRONTEND_DIR/server.js" "$FRONTEND_DIR/package.json"
+  else
+    [[ -f "$LAST_GOOD/frontend/server.js" ]] || die "$FRONTEND_NAME failed and no earlier version is saved"
+    log "Going back to the last working $FRONTEND_NAME"
+    start_frontend "$LAST_GOOD/frontend" || die "The last working $FRONTEND_NAME did not start either. Check: pm2 logs $FRONTEND_NAME"
+    pm2 save
+    die "The new $FRONTEND_NAME failed after the switch. The last working version is running again."
+  fi
   if [[ "$ADMIN_TLS_PROXY" != 1 ]]; then open_firewall; fi
 }
 

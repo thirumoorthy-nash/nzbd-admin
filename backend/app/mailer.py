@@ -140,15 +140,18 @@ async def send_invoice_email(
         return False
 
 
-async def send_server_alert(recipients: list[str], lines: list[str]) -> None:
+async def send_server_alert(recipients: list[str], lines: list[str]) -> bool:
+    """Whether SMTP accepted the email. The caller retries."""
     if not settings.SMTP_USERNAME or not settings.SMTP_PASSWORD or not settings.SMTP_FROM_EMAIL:
         logger.warning("Server alert delivery skipped because SMTP credentials are unavailable")
-        return
+        return False
     items = "".join(f"<li>{escape(line)}</li>" for line in lines)
     try:
         await asyncio.to_thread(
             _send_html_email, recipients, "NZBD server alert", f"<ul>{items}</ul>",
         )
+        return True
     except Exception as error:
         # SMTP exceptions can contain the message or recipient. Record the class only.
         logger.warning("Server alert delivery failed (%s)", type(error).__name__)
+        return False

@@ -56,6 +56,13 @@ class SampleStore:
                     announced INTEGER NOT NULL,
                     last_started_ms INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS alert_outbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_ms INTEGER NOT NULL,
+                    line TEXT NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    next_ms INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS latest (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     snapshot TEXT NOT NULL

@@ -7,18 +7,17 @@ import PageLayout from '../components/ui/PageLayout';
 import { FilterToggle, RefreshButton, Toolbar } from '../components/ui/controls';
 import { GIB, ServerCharts } from '../components/server/ServerCharts';
 import { useServerPoll } from '../components/server/useServerPoll';
-import { fetchServerHistory, fetchServerSnapshot, fetchUsers, type AdminUser } from '../lib/api';
+import { fetchServerHistory, fetchServerSnapshot, type AdminUser } from '../lib/api';
 import { SERVER_RANGES, type ServerRange, type ServerProcess } from '../lib/serverTypes';
+import { useUsersById } from '../lib/useUsersById';
 import { fullName } from '../lib/users';
 import { cardSx, tokens } from '../theme';
 
 const LIVE_MS = 5_000;
 const STALE_MS = 15_000;
 const HISTORY_MS = 30_000;
-const USERS_MS = 60_000;
 // The live point is newer than the last history point by up to one history refresh; more is an outage
 const LIVE_GAP_MS = 2 * HISTORY_MS;
-const loadUsers = () => fetchUsers();
 const shortClock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
 const percent = (value: number | null | undefined) => value == null ? 'Unavailable' : `${value.toFixed(1)}%`;
 const gib = (bytes: number) => `${(bytes / GIB).toFixed(1)} GiB`;
@@ -99,9 +98,8 @@ export default function ServerPage() {
   const historyRequest = useCallback((signal: AbortSignal) => fetchServerHistory(range, signal), [range]);
   const live = useServerPoll('live', fetchServerSnapshot, LIVE_MS);
   const history = useServerPoll(range, historyRequest, HISTORY_MS);
-  const people = useServerPoll('users', loadUsers, USERS_MS).result?.data;
-  const usersById = useMemo(() => new Map((people ?? []).map((user) => [user.user_id, user])), [people]);
   const sample = live.result?.data;
+  const usersById = useUsersById((sample?.processes ?? []).map((process) => process.owner?.user_id));
   const historyPoints = history.result?.data?.points;
   const points = useMemo(() => {
     const past = historyPoints ?? [];

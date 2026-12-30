@@ -1,14 +1,16 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any
+import re
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pymongo import ReturnDocument
 
 from app.admin_audit import audit_action
-from app.database import user_sessions_collection, users_collection
+from app.database import user_sessions_collection, users_collection, utc
 from app.mailer import send_activation_email
-from app.schemas import StatusUpdate, UserListResponse, UserOut
-from app.security import get_current_admin
+from app.permissions import require
+from app.schemas import StatusUpdate, UserDetail, UserListResponse, UserOut, UserSession
 
 router = APIRouter(prefix="/api/admin/users", tags=["users"])
 
@@ -32,41 +34,43 @@ _PROJECTION = {
 }
 
 
-def _as_utc(value: Any) -> Any:
-    # Mongo returns naive UTC datetimes; tag them so the UI shows local time correctly
-    if isinstance(value, datetime) and value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value
+# Every login creates a user_sessions doc, so the newest created_at is the last login
+_SESSION_TIMES = {
+    "$group": {
+        "_id": "$user_id",
+        "last_login_at": {"$max": "$created_at"},
+        "last_seen_at": {"$max": "$last_seen_at"},
+        # Only sessions that haven't been logged out / replaced count as live
+        "active_seen_at": {"$max": {"$cond": [{"$eq": ["$status", "active"]}, "$last_seen_at", None]}},
+    }
+}
+_SEARCH_FIELDS = ("first_name", "last_name", "username", "email", "company_name", "user_id")
+_STATUS_QUERY: dict[str, dict[str, Any]] = {
+    # The main app treats a missing is_active as active
+    "active": {"is_active": {"$ne": False}}, "inactive": {"is_active": False}, "all": {},
+}
+MAX_IDS = 200
+RECENT_SESSIONS = 10
 
 
-def _sort_ts(value: datetime | None) -> float:
-    return value.timestamp() if value else float("-inf")
+def _search(q: str | None) -> dict[str, Any]:
+    """Every word must appear in some field, so "ada love" finds Ada Lovelace."""
+    words = (q or "").split()
+    if not words:
+        return {}
+    return {"$and": [
+        {"$or": [{name: {"$regex": re.escape(word), "$options": "i"}} for name in _SEARCH_FIELDS]} for word in words
+    ]}
 
 
-async def _session_times(user_id: str | None = None) -> dict[str, dict[str, Any]]:
-    # Every login creates a user_sessions doc, so the newest created_at is the last login
-    pipeline: list[dict[str, Any]] = [{"$match": {"user_id": user_id}}] if user_id else []
-    pipeline.append(
-        {
-            "$group": {
-                "_id": "$user_id",
-                "last_login_at": {"$max": "$created_at"},
-                "last_seen_at": {"$max": "$last_seen_at"},
-                # Only sessions that haven't been logged out / replaced count as live
-                "active_seen_at": {
-                    "$max": {
-                        "$cond": [{"$eq": ["$status", "active"]}, "$last_seen_at", None]
-                    }
-                },
-            }
-        }
-    )
-    cursor = user_sessions_collection().aggregate(pipeline)
-    return {str(doc["_id"]): doc async for doc in cursor}
+async def _session_times(user_id: str) -> dict[str, Any] | None:
+    pipeline = [{"$match": {"user_id": user_id}}, _SESSION_TIMES]
+    rows = await user_sessions_collection().aggregate(pipeline).to_list(length=1)
+    return rows[0] if rows else None
 
 
 def _is_online(active_seen_at: Any) -> bool:
-    active_seen_at = _as_utc(active_seen_at)
+    active_seen_at = utc(active_seen_at)
     if not isinstance(active_seen_at, datetime):
         return False
     return datetime.now(timezone.utc) - active_seen_at <= ONLINE_WINDOW
@@ -77,9 +81,9 @@ def _to_user_out(doc: dict[str, Any], sessions: dict[str, Any] | None = None) ->
     return UserOut(
         **{
             **doc,
-            "created_at": _as_utc(doc.get("created_at")),
-            "last_login_at": _as_utc(sessions.get("last_login_at")),
-            "last_seen_at": _as_utc(sessions.get("last_seen_at")),
+            "created_at": utc(doc.get("created_at")),
+            "last_login_at": utc(sessions.get("last_login_at")),
+            "last_seen_at": utc(sessions.get("last_seen_at")),
             "is_online": _is_online(sessions.get("active_seen_at")),
             # The main app treats a missing is_active as active
             "is_active": doc.get("is_active", True) is not False,
@@ -89,17 +93,58 @@ def _to_user_out(doc: dict[str, Any], sessions: dict[str, Any] | None = None) ->
 
 
 @router.get("", response_model=UserListResponse)
-async def list_users(_: dict[str, Any] = Depends(get_current_admin)) -> UserListResponse:
-    sessions = await _session_times()
-    cursor = users_collection().find({}, _PROJECTION)
-    users = [_to_user_out(doc, sessions.get(doc.get("user_id"))) async for doc in cursor]
-    # Most recently active first (falling back to last login for sessions without
-    # last_seen_at); users who never logged in go last, newest sign-up first
-    users.sort(
-        key=lambda u: (_sort_ts(u.last_seen_at or u.last_login_at), _sort_ts(u.created_at)),
-        reverse=True,
+async def list_users(
+    q: str | None = Query(default=None, max_length=120),
+    status_filter: Literal["all", "active", "inactive"] = Query(default="all", alias="status"),
+    ids: str | None = Query(default=None, max_length=8000, description="Comma-separated user IDs"),
+    page: int = Query(default=1, ge=1, le=10_000),
+    limit: int = Query(default=50, ge=1, le=MAX_IDS),
+    _: dict[str, Any] = Depends(require("users.read")),
+) -> UserListResponse:
+    base = _search(q)
+    if ids is not None:
+        base["user_id"] = {"$in": [value for value in ids.split(",") if value][:MAX_IDS]}
+    pipeline: list[dict[str, Any]] = [
+        {"$match": {**base, **_STATUS_QUERY[status_filter]}},
+        {"$project": _PROJECTION},
+        {"$lookup": {
+            "from": "user_sessions", "let": {"uid": "$user_id"}, "as": "session",
+            "pipeline": [{"$match": {"$expr": {"$eq": ["$user_id", "$$uid"]}}}, _SESSION_TIMES],
+        }},
+        {"$set": {"session": {"$arrayElemAt": ["$session", 0]}}},
+        {"$set": {"seen": {"$ifNull": ["$session.last_seen_at", "$session.last_login_at"]}}},
+        # Most recently active first; users who never logged in go last, newest sign-up first
+        {"$sort": {"seen": -1, "created_at": -1, "user_id": 1}},
+        {"$skip": (page - 1) * limit},
+        {"$limit": limit},
+    ]
+    everyone, active, docs = await asyncio.gather(
+        users_collection().count_documents(base),
+        users_collection().count_documents({**base, **_STATUS_QUERY["active"]}),
+        users_collection().aggregate(pipeline, allowDiskUse=True).to_list(length=limit),
     )
-    return UserListResponse(users=users, total=len(users))
+    counts = {"all": everyone, "active": active, "inactive": everyone - active}
+    users = [_to_user_out(doc, doc.pop("session", None)) for doc in docs]
+    return UserListResponse(users=users, total=counts[status_filter], counts=counts)
+
+
+@router.get("/{user_id}", response_model=UserDetail)
+async def get_user(user_id: str, _: dict[str, Any] = Depends(require("users.read"))) -> UserDetail:
+    doc = await users_collection().find_one({"user_id": user_id}, _PROJECTION)
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    fields = ("created_at", "last_seen_at", "status", "ip_address", "user_agent", "revoked_reason")
+    cursor = user_sessions_collection().find({"user_id": user_id}, dict.fromkeys(fields, 1))
+    rows, times = await asyncio.gather(
+        cursor.sort([("created_at", -1), ("_id", -1)]).to_list(length=RECENT_SESSIONS), _session_times(user_id),
+    )
+    return UserDetail(user=_to_user_out(doc, times), sessions=[
+        UserSession(
+            created_at=utc(row.get("created_at")), last_seen_at=utc(row.get("last_seen_at")), status=row.get("status"),
+            ip_address=row.get("ip_address"), user_agent=row.get("user_agent"), ended_reason=row.get("revoked_reason"),
+        )
+        for row in rows
+    ])
 
 
 @router.patch("/{user_id}/status", response_model=UserOut)
@@ -107,7 +152,7 @@ async def update_user_status(
     user_id: str,
     body: StatusUpdate,
     request: Request,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require("users.write")),
 ) -> UserOut:
     action = "user.activate" if body.is_active else "user.deactivate"
     async with audit_action(request, admin, action, user_id) as audit:
@@ -119,8 +164,7 @@ async def update_user_status(
         )
         if updated is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-        sessions = await _session_times(user_id)
-        user = _to_user_out(updated, sessions.get(user_id))
+        user = _to_user_out(updated, await _session_times(user_id))
         # The status change stands even if the email fails; the UI reports it
         if body.is_active and body.notify:
             name = " ".join(filter(None, [user.first_name, user.last_name])) or user.username

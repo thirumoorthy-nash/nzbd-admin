@@ -3,15 +3,20 @@ import { Alert, AppBar, Box, Button, Snackbar, Toolbar, Typography } from '@mui/
 import { Logout as LogoutIcon } from '@mui/icons-material';
 import { NavLink, useNavigate } from 'react-router-dom';
 import nashMainLogo from '../assets/images/LOGO2.svg';
-import { getErrorMessage, logout, session } from '../lib/api';
+import { getErrorMessage, logout } from '../lib/api';
+import { useAdmin } from '../lib/useAdmin';
 import { tokens, toneSx } from '../theme';
 
 const NAV = [
-  { to: '/users', label: 'Users' },
-  { to: '/activity', label: 'Activity' },
-  { to: '/invoices', label: 'Invoices' },
-  { to: '/server', label: 'Server' },
-  { to: '/audit', label: 'Audit log' },
+  { to: '/users', label: 'Users', permission: 'users.read' },
+  { to: '/support', label: 'Support', permission: 'support.read' },
+  { to: '/activity', label: 'Activity', permission: 'activity.read' },
+  { to: '/invoices', label: 'Invoices', permission: 'invoices.read' },
+  { to: '/server', label: 'Server', permission: 'server.read' },
+  { to: '/notice', label: 'Notice', permission: 'announcements.write' },
+  { to: '/team', label: 'Team', permission: 'team.manage' },
+  { to: '/audit', label: 'Audit log', permission: 'audit.read' },
+  { to: '/security', label: 'Security' },
 ];
 
 const getInitials = (value: string) => {
@@ -21,7 +26,7 @@ const getInitials = (value: string) => {
 
 const AdminHeader: React.FC = () => {
   const navigate = useNavigate();
-  const admin = session.getAdmin();
+  const { admin, can } = useAdmin();
   const name = admin?.username || 'Admin';
 
   const [signingOut, setSigningOut] = React.useState(false);
@@ -62,12 +67,12 @@ const AdminHeader: React.FC = () => {
           Admin
         </Typography>
         <Box component="nav" aria-label="Admin pages" sx={{ display: 'flex', gap: 0.5, order: { xs: 1, sm: 0 }, width: { xs: '100%', sm: 'auto' }, overflowX: 'auto', minWidth: 0 }}>
-          {NAV.map((item) => (
+          {NAV.filter((item) => !item.permission || (!admin?.mfa_required && can(item.permission))).map((item) => (
             <Button
               key={item.to}
               component={NavLink}
               to={item.to}
-              sx={{ px: { xs: 1, sm: 2 }, minWidth: { xs: 0, sm: 64 }, flexShrink: 0, whiteSpace: 'nowrap', '&.active': { color: tokens.ink, bgcolor: tokens.accentSoft } }}
+              sx={{ px: { xs: 1, lg: 1.5 }, minWidth: { xs: 0, sm: 64 }, flexShrink: 0, whiteSpace: 'nowrap', '&.active': { color: tokens.ink, bgcolor: tokens.accentSoft } }}
             >
               {item.label}
             </Button>
@@ -90,7 +95,7 @@ const AdminHeader: React.FC = () => {
           >
             {getInitials(name)}
           </Box>
-          <Typography sx={{ color: tokens.ink, fontSize: '0.9rem', display: { xs: 'none', md: 'block' } }}>{name}</Typography>
+          <Typography sx={{ color: tokens.ink, fontSize: '0.9rem', display: { xs: 'none', xl: 'block' } }}>{name}</Typography>
           <Button disabled={signingOut} onClick={handleLogout} startIcon={<LogoutIcon fontSize="small" />} sx={{ color: tokens.danger }}>
             {signingOut ? 'Signing out…' : 'Sign out'}
           </Button>

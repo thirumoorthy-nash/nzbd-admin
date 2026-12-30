@@ -16,6 +16,8 @@ IP_LIMIT = 15
 ACCOUNT_WINDOW = timedelta(minutes=10)
 ACCOUNT_FREE_FAILURES = 4
 ACCOUNT_MAX_DELAY = 1.0
+# Two-factor codes, and password confirmations, per admin in one account window
+MFA_LIMIT = 10
 
 
 def collection():

@@ -1,6 +1,6 @@
 # NZBD Admin
 
-The portal serves Users, Activity, Invoices, Server and Audit log. The Node frontend serves the Vite build and proxies `/api/admin/*` to the local FastAPI service. MongoDB is shared with NZBD. The two API workers share login and session state through MongoDB and host-monitor state through a local SQLite file.
+The portal serves Users, Support, Activity, Invoices, Server, Notice, Team, Audit log and Security. The Node frontend serves the Vite build and proxies `/api/admin/*` to the local FastAPI service. MongoDB is shared with NZBD. The two API workers share login and session state through MongoDB and host-monitor state through a local SQLite file.
 
 ## Local setup
 
@@ -28,6 +28,8 @@ Run isolated checks with:
 
 ```sh
 (cd backend && PYTHON_DOTENV_DISABLED=1 ADMIN_JWT_SECRET=local-test-only MONGODB_URI=mongodb://127.0.0.1:1 venv/bin/python -m unittest discover -s tests)
+# Also run the tests that need MongoDB, against a local throwaway server
+(cd backend && TEST_MONGODB_URI=mongodb://127.0.0.1:27017 PYTHON_DOTENV_DISABLED=1 ADMIN_JWT_SECRET=local-test-only MONGODB_URI=mongodb://127.0.0.1:1 venv/bin/python -m unittest discover -s tests)
 (cd frontend && node --test tests/*.test.js && npm run build)
 bash -n deploy_aws.sh
 ```
@@ -61,6 +63,9 @@ Proxy mode assumes trusted processes on the host. Allowing public access to the 
 | `ADMIN_TLS_PROXY` | `0`. Deploy and Node setting. `1` binds the frontend to loopback and requires the local HTTPS proxy for API calls. |
 | `MONGODB_URI`, `MONGODB_DB` | Local MongoDB and `NZBD` in the example. Use a dedicated production credential. |
 | `ADMIN_JWT_SECRET`, `ADMIN_TOKEN_EXPIRE_MINUTES` | Signing key required, lifetime 120 minutes. |
+| `ADMIN_MFA_KEY`, `ADMIN_REQUIRE_MFA` | Empty and `0`. Encrypts authenticator secrets; `1` makes two-factor sign-in mandatory. |
+| `SERVER_ALERT_FAILED_RUNS`, `SERVER_ALERT_STUCK_MINUTES` | 10 in 15 minutes, and 60. `0` turns either off. |
+| `SERVER_HEARTBEAT_URL` | Empty. Requested every minute while MongoDB and the main API work. |
 | `CORS_ALLOWED_ORIGINS`, `PORT` | Browser allowlist and loopback backend port. Default API port 8090. |
 | `MAIN_API_BASE_URL`, `MAIN_API_SERVICE_KEY` | Main API origin and internal service credential for invoice and admin integrations. Health uses the origin's `/health`. |
 | `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL` | SMTP settings for activation, invoices and alerts. Supply credentials securely. |
@@ -78,7 +83,7 @@ The audit collection `admin-action-log` stores actor, target, time, action, outc
 
 The `admin-login-limits` collection enforces 15 sign-in attempts per IP per minute, plus a delay after repeated account failures in a ten-minute window. The delay is capped at one second, and valid credentials can still sign in. MongoDB applies the budget across workers. Both unknown and wrong-password attempts run bcrypt and receive the same response. Stale budget entries expire through a TTL index. The `admin-token-revocations` collection keeps each revoked session ID until its JWT expires.
 
-The sampler refreshes every five seconds and retains 24 hours. It recognizes running PM2 apps by verified PID files. A missing or dead app PID is stopped when the sampler can verify the PM2 daemon and read the PID directory. Unreadable or ambiguous status is unknown. Only the elected worker claims alert transitions. It records each transition before SMTP so takeover does not send a duplicate. A crash or SMTP failure after that claim can lose that email. Use SMTP monitoring and the Server page to investigate failed deliveries. Unknown measurements never count as recovery.
+The sampler refreshes every five seconds and retains 24 hours. It recognizes running PM2 apps by verified PID files. A missing or dead app PID is stopped when the sampler can verify the PM2 daemon and read the PID directory. Unreadable or ambiguous status is unknown. Only the elected worker claims alert transitions. It queues each alert email in the SQLite file and retries for 24 hours until SMTP accepts it. A crash right after SMTP accepted an email can send it twice. Once a minute it also checks MongoDB, the main API, failed and stuck runs, and support messages that were not emailed. Unknown measurements never count as recovery.
 
 Massing history uses the exact owner, project and resume slot to exclude the current attempt. It displays an earlier attempt as Replaced when its record predates a newer claim on that slot. Missing identity or ambiguous time ordering is left out of the historical rows until an attempt can be identified. This path only reads main-app records.
 
@@ -98,14 +103,36 @@ This preserves the local file and does not rewrite history. Review the staged re
 
 Keep the HTTPS proxy and closed public application ports. Restore the prior approved build in staging if a release fails after sync. If TLS routing itself fails, correct or revert the proxy configuration while keeping the listener private. Remove alert delivery independently with `SERVER_ALERTS_ENABLED=0` and restart both API workers through PM2. Preserve the MongoDB collections and SQLite file across rollback. Rolling back to code that predates revocation requires rotating the JWT signing key before serving traffic because the old code did not consult revocations.
 
-## Two-factor sign-in and roles design
+## Roles and two-factor sign-in
 
-1. Add an enrollment state and short-lived authentication challenge. Use an established TOTP library. Encrypt enrolled secrets with a key managed outside MongoDB, and store recovery codes as single-use hashed values. Consume codes atomically and audit enrollment, recovery and administrator-assisted resets. Issue the normal admin session only after both checks are satisfied.
-2. Introduce named policy permissions enforced at FastAPI dependencies and service boundaries. A viewer reads approved operational pages, support manages user state, and billing manages invoices. Define separate permissions for stopping a run, viewing audit logs, resetting MFA and changing roles. The frontend reflects the policy and the API owns enforcement.
-3. Seed an explicit temporary legacy role for current administrators, enroll designated backup owners first, then invite and migrate other admins. Run audit-only permission evaluation before enforcement. Revoke affected sessions with each role or MFA reset. Set a cutoff for removing the legacy role and make break-glass access short-lived and audited.
+| Role | Allows |
+| --- | --- |
+| `owner` | Everything, including admin roles and the audit log |
+| `support` | Users, support messages, stopping runs, seeing credits |
+| `billing` | Invoices and credit adjustments. Sees users, activity and support messages |
+| `viewer` | Sees users, activity, support messages and the server |
 
-Decisions before implementation:
+The role is the `role` field in `admin-users`, set on the Team page. An account without one is an owner, so existing admins keep their access until an owner gives them a role. An unknown role allows nothing. Role changes apply to the next request. Nobody can change their own role.
 
-- Who owns recovery and break-glass approval, and what proof is required to reset an admin?
-- Which existing admins need support, billing, audit, run-stop, or role-management permissions?
-- Should TOTP be mandatory at launch or after an enrollment period, and what is the required audit retention?
+Two-factor sign-in needs `ADMIN_MFA_KEY`. Each admin turns it on under Security. Once every admin has, set `ADMIN_REQUIRE_MFA=1`. Keep at least two owners: an owner can reset another admin who lost their phone and recovery codes, which also ends that admin's sessions. If the only owner is locked out, a database operator runs this for that account:
+
+```js
+db["admin-users"].updateOne({ username: "<name>" }, { $unset: { mfa: "", mfa_pending: "" }, $set: { sessions_valid_after: new Date() } })
+```
+
+## Support, credits and notice
+
+The Support page reads `support_messages`, which nzbd-backend writes. The portal adds only the fields starting with `support_`. Credits and stopping runs go through nzbd-backend, so deploy its version with `/v1/payments/admin-billing/wallets` before using the Credits section. The Notice page writes the single `app_announcements` document that nzbd-backend serves at `/v1/announcement` and nzbd-frontend shows.
+
+A dedicated MongoDB principal also needs: update on `support_messages`, read and write on `app_announcements`, update on `admin-users`, and read on the run collections.
+
+## Outside monitoring
+
+The portal cannot report that its own host is down. Use either or both:
+
+- `SERVER_HEARTBEAT_URL`: an outside monitor that raises an alarm when the request stops arriving.
+- `.github/workflows/uptime.yml`: requests the addresses in the repository variable `UPTIME_URLS` twice an hour.
+
+## Production deploys
+
+`deploy-production.yml` is started by hand and needs a runner labelled `production`. `deploy_aws.sh` starts each new version on port 18090 first and leaves the running one alone if that fails. If a version fails after the switch, the script starts the last working one from `~/.local/state/nzbd-admin/last-good` and exits with an error. There is a short interruption while PM2 switches. Database changes are not rolled back.

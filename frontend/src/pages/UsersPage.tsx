@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -14,6 +14,7 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   Tooltip,
   Typography,
@@ -22,11 +23,11 @@ import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { FilterToggle, RefreshButton, SearchField, TableMessage, ToneChip, Toolbar } from '../components/ui/controls';
 import PageLayout from '../components/ui/PageLayout';
-import { AdminUser, fetchUsers, getErrorMessage, setUserActive } from '../lib/api';
-import { formatDateTime, fullName, matchesUser } from '../lib/users';
+import { AdminUser, fetchUserPage, getErrorMessage, setUserActive, type UserPage, type UserStatusFilter } from '../lib/api';
+import { useAdmin } from '../lib/useAdmin';
+import { useDebounced } from '../lib/useDebounced';
+import { formatDateTime, fullName } from '../lib/users';
 import { cardSx, tokens } from '../theme';
-
-type StatusFilter = 'all' | 'active' | 'inactive';
 
 const nowrapSx = { whiteSpace: 'nowrap' };
 const secondarySx = { fontSize: '0.8rem', color: tokens.inkMuted };
@@ -43,52 +44,61 @@ const formatDate = (value?: string | null) => {
 };
 
 const UsersPage: React.FC = () => {
-  const [users, setUsers] = useState<AdminUser[]>([]);
+  const { can } = useAdmin();
+  const [data, setData] = useState<UserPage | null>(null);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>('all');
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [confirmUser, setConfirmUser] = useState<AdminUser | null>(null);
   const [activateUser, setActivateUser] = useState<AdminUser | null>(null);
 
+  const q = useDebounced(searchTerm.trim());
+  const request = useRef<AbortController | null>(null);
   const loadUsers = useCallback(async (isRefresh = false) => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     if (isRefresh) setRefreshing(true);
     try {
-      setUsers(await fetchUsers());
+      const found = await fetchUserPage({ q: q || undefined, status: statusFilter, page: page + 1, limit: pageSize }, controller.signal);
+      if (controller.signal.aborted) return;
+      setData(found);
+      // The last page can disappear, for example after its users changed status
+      if (found.users.length === 0 && found.total > 0 && page > 0) setPage(Math.ceil(found.total / pageSize) - 1);
     } catch (err) {
-      toast.error(getErrorMessage(err, 'Failed to load users'));
+      if (!controller.signal.aborted) toast.error(getErrorMessage(err, 'Failed to load users'));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, []);
+  }, [q, statusFilter, page, pageSize]);
 
   useEffect(() => {
     void loadUsers();
     const timer = window.setInterval(() => void loadUsers(), ONLINE_REFRESH_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      request.current?.abort();
+    };
   }, [loadUsers]);
 
-  const counts = useMemo(() => {
-    const active = users.filter((u) => u.is_active).length;
-    return { all: users.length, active, inactive: users.length - active };
-  }, [users]);
+  useEffect(() => setPage(0), [q, statusFilter, pageSize]);
 
-  const filteredUsers = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return users.filter((user) => {
-      if (statusFilter === 'active' && !user.is_active) return false;
-      if (statusFilter === 'inactive' && user.is_active) return false;
-      return !term || matchesUser(user, term);
-    });
-  }, [users, searchTerm, statusFilter]);
+  const users = data?.users ?? [];
+  const counts = data?.counts ?? { all: 0, active: 0, inactive: 0 };
 
   const applyStatus = async (user: AdminUser, isActive: boolean, notify = false) => {
     setPendingIds((prev) => new Set(prev).add(user.user_id));
     try {
       const updated = await setUserActive(user.user_id, isActive, notify);
-      setUsers((prev) => prev.map((u) => (u.user_id === updated.user_id ? updated : u)));
+      setData((prev) => prev && { ...prev, users: prev.users.map((u) => (u.user_id === updated.user_id ? updated : u)) });
+      void loadUsers();
       const statusMsg = `${fullName(updated)} is now ${updated.is_active ? 'active' : 'inactive'}`;
       if (updated.notification_sent === false) {
         toast.error(`${statusMsg}, but the notification email could not be sent`);
@@ -157,16 +167,16 @@ const UsersPage: React.FC = () => {
               <TableCell>Created</TableCell>
               <TableCell>Last active</TableCell>
               <TableCell>Account access</TableCell>
-              <TableCell>Activity</TableCell>
+              <TableCell>Details</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {loading ? (
               <TableMessage columns={7} loading />
-            ) : filteredUsers.length === 0 ? (
+            ) : users.length === 0 ? (
               <TableMessage columns={7}>No users match these filters</TableMessage>
             ) : (
-              filteredUsers.map((user) => {
+              users.map((user) => {
                 const pending = pendingIds.has(user.user_id);
                 const lastLogin = formatDateTime(user.last_login_at);
                 return (
@@ -202,7 +212,7 @@ const UsersPage: React.FC = () => {
                         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
                           <Switch
                             checked={user.is_active}
-                            disabled={pending}
+                            disabled={pending || !can('users.write')}
                             onChange={() => handleToggle(user)}
                             inputProps={{ 'aria-label': `Toggle active status for ${user.username}` }}
                           />
@@ -215,11 +225,11 @@ const UsersPage: React.FC = () => {
                     <TableCell sx={nowrapSx}>
                       <Button
                         component={Link}
-                        to={`/activity?user=${encodeURIComponent(user.user_id)}&days=7`}
+                        to={`/users/${encodeURIComponent(user.user_id)}`}
                         size="small"
                         variant="outlined"
                       >
-                        View activity
+                        Open user
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -228,6 +238,16 @@ const UsersPage: React.FC = () => {
             )}
           </TableBody>
         </Table>
+        <TablePagination
+          component="div"
+          count={data?.total ?? 0}
+          page={data && page * pageSize < data.total ? page : 0}
+          onPageChange={(_, next) => setPage(next)}
+          rowsPerPage={pageSize}
+          onRowsPerPageChange={(e) => setPageSize(Number(e.target.value))}
+          rowsPerPageOptions={[25, 50, 100]}
+          labelRowsPerPage="Users per page"
+        />
       </TableContainer>
 
       <Dialog

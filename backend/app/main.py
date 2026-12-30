@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import admin_audit, database, login_limits, security
 from app.config import settings
-from app.routers import activity, audit, auth, invoices, server, users
+from app.routers import activity, announcement, audit, auth, credits, invoices, server, support, team, users
 from app.server_monitor.service import sample_server
 from app.server_monitor.store import SampleStore
 
@@ -59,6 +59,10 @@ app.include_router(users.router)
 app.include_router(invoices.router)
 app.include_router(activity.router)
 app.include_router(server.router)
+app.include_router(support.router)
+app.include_router(credits.router)
+app.include_router(announcement.router)
+app.include_router(team.router)
 
 
 @app.get("/api/admin/health")

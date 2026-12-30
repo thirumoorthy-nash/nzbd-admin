@@ -18,6 +18,7 @@ from pymongo.errors import PyMongoError
 from app.activity_choice import choice
 from app.activity_clicks import add_click_context
 from app.activity_massing_history import earlier_analyse_attempts
+from app.activity_later_run import SOURCES as RETRIED_SOURCES, add_later_runs
 from app.activity_site import add_site_status, suggest_status
 from app.schemas import ActivityItem, RunRef
 
@@ -122,7 +123,7 @@ _PROJECTION = dict.fromkeys(
     (*_DETAIL_FIELDS, "user_id", "owner_id", "project_id", "phase", "kind", "analysis_type", "flow", "operation",
      "envelope_source", "option", "model_option_source", "mode", "analyses", "selected_analyses",
      "input_form.analyses", "selected_steps", "steps", "cards", "failure_reason", "nv_error_message",
-     "sensitivity_error_message", "nv_heartbeat_at", "cancel_requested", "status", "stage", "progress", "progress_pct", "error", "error_message", "reason", "duration_ms", "created_at",
+     "building_id", "improved_ready", "sensitivity_error_message", "nv_heartbeat_at", "cancel_requested", "status", "stage", "progress", "progress_pct", "error", "error_message", "reason", "duration_ms", "created_at",
      "started_at", "queued_at", "updated_at", "heartbeat_at", "last_heartbeat", "finished_at", "ended_at",
      "completed_at"),
     1,
@@ -223,6 +224,9 @@ def to_item(source: Source, doc: Mapping[str, Any]) -> ActivityItem:
         value = doc.get(name)
         if value not in (None, "", []):
             details.setdefault(label, ", ".join(map(str, value)) if isinstance(value, list) else str(value))
+    later = doc.get("later_run_id") if status == "failed" else None
+    if later:
+        details["Later successful run"] = str(later)
     return ActivityItem(
         id=f"{source.key}:{doc['_id']}",
         source=source.label,
@@ -240,6 +244,7 @@ def to_item(source: Source, doc: Mapping[str, Any]) -> ActivityItem:
         started_at=started,
         updated_at=_time(doc, "heartbeat_at", "last_heartbeat", "updated_at"),
         finished_at=finished if status not in ("queued", "running") else None,
+        later_run_id=later,
         details=details,
         stop=_stop_ref(source, doc) if live and not stopping else None,
     )
@@ -272,6 +277,17 @@ def build_query(source: Source, *, since: datetime, user_id: str | None, view: s
     return query
 
 
+async def _add_later_runs(database: Any, source: Source, docs: list[dict[str, Any]]) -> None:
+    try:
+        await add_later_runs(
+            database, source.collection, docs, failed=_STATUS_WORDS["failed"], completed=_STATUS_WORDS["completed"],
+            timeout_ms=QUERY_TIMEOUT_MS,
+        )
+    except PyMongoError as error:
+        # Only the label is lost: the failed runs themselves are still listed.
+        logger.warning("Later runs of %s could not be read: %s", source.key, type(error).__name__)
+
+
 async def _read(
     database: Any, source: Source, query: dict[str, Any], limit: int, view: str, phase: str
 ) -> tuple[list[ActivityItem], bool] | None:
@@ -286,6 +302,8 @@ async def _read(
             await add_site_status(database, docs, QUERY_TIMEOUT_MS)
         if source.key in ("simulation", "massing"):
             await add_click_context(database, docs, QUERY_TIMEOUT_MS)
+        if source.key in RETRIED_SOURCES:
+            await _add_later_runs(database, source, docs)
     except PyMongoError as error:
         logger.warning("Activity source %s could not be read: %s", source.key, type(error).__name__)
         return None

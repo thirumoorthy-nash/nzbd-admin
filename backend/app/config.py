@@ -15,6 +15,10 @@ class Settings:
     MONGODB_DB: str = os.getenv("MONGODB_DB", "NZBD")
     ADMIN_JWT_SECRET: str = os.getenv("ADMIN_JWT_SECRET", "")
     ADMIN_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ADMIN_TOKEN_EXPIRE_MINUTES", "120"))
+    # Encrypts authenticator secrets. Two-factor sign-in cannot be set up without it.
+    ADMIN_MFA_KEY: str = os.getenv("ADMIN_MFA_KEY", "").strip()
+    # Refuse every page except Security until the admin has set up two-factor sign-in
+    ADMIN_REQUIRE_MFA: bool = os.getenv("ADMIN_REQUIRE_MFA", "0") == "1"
     SERVER_MONITOR_DB_PATH: Path = Path(os.getenv(
         "SERVER_MONITOR_DB_PATH", str(Path.home() / ".local/state/nzbd-admin/server-monitor.sqlite3"),
     )).expanduser().resolve()
@@ -30,6 +34,12 @@ class Settings:
     SERVER_ALERT_DISK_PERCENT: float = float(os.getenv("SERVER_ALERT_DISK_PERCENT", "90"))
     SERVER_ALERT_SUSTAIN_SECONDS: int = int(os.getenv("SERVER_ALERT_SUSTAIN_SECONDS", "300"))
     SERVER_ALERT_REPEAT_SECONDS: int = int(os.getenv("SERVER_ALERT_REPEAT_SECONDS", "1800"))
+
+    # 0 turns either check off
+    SERVER_ALERT_FAILED_RUNS: int = int(os.getenv("SERVER_ALERT_FAILED_RUNS", "10"))
+    SERVER_ALERT_STUCK_MINUTES: int = int(os.getenv("SERVER_ALERT_STUCK_MINUTES", "60"))
+    # Requested every minute while MongoDB and the main API work, for an outside "missed ping" alarm
+    SERVER_HEARTBEAT_URL: str = os.getenv("SERVER_HEARTBEAT_URL", "").strip()
 
     CORS_ALLOWED_ORIGINS: list[str] = _csv("CORS_ALLOWED_ORIGINS", "http://localhost:8080")
     JWT_ALGORITHM: str = "HS256"

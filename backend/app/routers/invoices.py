@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app import main_api
 from app.admin_audit import AuditAttempt, audit_action, safe_target
 from app.mailer import send_invoice_email
-from app.security import get_current_admin
+from app.permissions import require
 
 router = APIRouter(prefix="/api/admin/invoices", tags=["invoices"])
 
@@ -55,7 +55,7 @@ class CancelBody(BaseModel):
 
 
 @router.get("/catalog")
-async def catalog(_: dict[str, Any] = Depends(get_current_admin)):
+async def catalog(_: dict[str, Any] = Depends(require("invoices.read"))):
     return (await main_api.call("GET", "/catalog")).json()
 
 
@@ -64,20 +64,20 @@ async def list_invoices(
     status_filter: Optional[str] = Query(default=None, alias="status", max_length=20),
     user_id: Optional[str] = Query(default=None, max_length=100),
     q: Optional[str] = Query(default=None, max_length=120),
-    _: dict[str, Any] = Depends(get_current_admin),
+    _: dict[str, Any] = Depends(require("invoices.read")),
 ):
     params = {"status": status_filter, "user_id": user_id, "q": q, "limit": 500}
     return (await main_api.call("GET", "/invoices", params=params)).json()
 
 
 @router.post("/preview")
-async def preview(body: dict[str, Any], _: dict[str, Any] = Depends(get_current_admin)):
+async def preview(body: dict[str, Any], _: dict[str, Any] = Depends(require("invoices.read"))):
     # Shape is validated by the main API (single source of truth for pricing rules)
     return (await main_api.call("POST", "/invoices/preview", payload=body)).json()
 
 
 @router.post("", status_code=201)
-async def create(body: dict[str, Any], request: Request, admin: dict[str, Any] = Depends(get_current_admin)):
+async def create(body: dict[str, Any], request: Request, admin: dict[str, Any] = Depends(require("invoices.write"))):
     async with audit_action(request, admin, "invoice.create") as audit:
         payload = {**body, "created_by": _actor(admin)}
         result = (await main_api.call("POST", "/invoices", payload=payload)).json()
@@ -86,7 +86,7 @@ async def create(body: dict[str, Any], request: Request, admin: dict[str, Any] =
 
 
 @router.get("/{order_id}")
-async def get_invoice(order_id: str, _: dict[str, Any] = Depends(get_current_admin)):
+async def get_invoice(order_id: str, _: dict[str, Any] = Depends(require("invoices.read"))):
     return (await main_api.call("GET", f"/invoices/{_quote(order_id)}")).json()
 
 
@@ -98,7 +98,7 @@ async def _pdf(order_id: str) -> tuple[bytes, str]:
 
 
 @router.get("/{order_id}/pdf")
-async def invoice_pdf(order_id: str, _: dict[str, Any] = Depends(get_current_admin)):
+async def invoice_pdf(order_id: str, _: dict[str, Any] = Depends(require("invoices.read"))):
     pdf, filename = await _pdf(order_id)
     return Response(
         content=pdf,
@@ -123,7 +123,7 @@ async def _email(order_id: str, invoice: dict[str, Any], to_email: str, kind: st
 
 
 @router.post("/{order_id}/send")
-async def send(order_id: str, body: SendBody, request: Request, admin: dict[str, Any] = Depends(get_current_admin)):
+async def send(order_id: str, body: SendBody, request: Request, admin: dict[str, Any] = Depends(require("invoices.write"))):
     """Email the proforma (unpaid) or the invoice / receipt (paid) with the PDF attached."""
     async with audit_action(request, admin, "invoice.send", _quote(order_id)) as audit:
         invoice = (await main_api.call("GET", f"/invoices/{_quote(order_id)}")).json()
@@ -140,7 +140,7 @@ async def send(order_id: str, body: SendBody, request: Request, admin: dict[str,
 
 
 @router.post("/{order_id}/mark-paid")
-async def mark_paid(order_id: str, body: MarkPaidBody, request: Request, admin: dict[str, Any] = Depends(get_current_admin)):
+async def mark_paid(order_id: str, body: MarkPaidBody, request: Request, admin: dict[str, Any] = Depends(require("invoices.write"))):
     """Record the customer's bank payment. The main API grants the invoice's credits once."""
     async with audit_action(request, admin, "invoice.mark_paid", _quote(order_id)) as audit:
         actor = _actor(admin)
@@ -158,7 +158,7 @@ async def mark_paid(order_id: str, body: MarkPaidBody, request: Request, admin: 
 
 
 @router.post("/{order_id}/cancel")
-async def cancel(order_id: str, body: CancelBody, request: Request, admin: dict[str, Any] = Depends(get_current_admin)):
+async def cancel(order_id: str, body: CancelBody, request: Request, admin: dict[str, Any] = Depends(require("invoices.write"))):
     async with audit_action(request, admin, "invoice.cancel", _quote(order_id)):
         payload = {"reason": body.reason, "cancelled_by": _actor(admin)}
         return (await main_api.call("POST", f"/invoices/{_quote(order_id)}/cancel", payload=payload)).json()

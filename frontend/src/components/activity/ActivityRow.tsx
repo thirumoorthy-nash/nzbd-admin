@@ -4,10 +4,11 @@ import { ExpandMore as ExpandIcon } from '@mui/icons-material';
 import toast from 'react-hot-toast';
 import type { ActivityItem, AdminUser } from '../../lib/api';
 import { copyText } from '../../lib/clipboard';
+import { useAdmin } from '../../lib/useAdmin';
 import { formatDateTime, fullName } from '../../lib/users';
 import { dataFont, tokens } from '../../theme';
 import { ToneChip } from '../ui/controls';
-import { formatDuration, isSilent, PHASE, STATUS } from './activityUi';
+import { formatDuration, isSilent, PHASE, statusOf } from './activityUi';
 
 interface Props {
   item: ActivityItem;
@@ -21,8 +22,9 @@ const primarySx = { fontSize: '0.9rem', fontWeight: 600, color: tokens.ink };
 const secondarySx = { fontSize: '0.8rem', color: tokens.inkMuted };
 
 const ActivityRow: React.FC<Props> = ({ item, user, now, onStop }) => {
+  const { can } = useAdmin();
   const [open, setOpen] = useState(false);
-  const status = STATUS[item.status];
+  const status = statusOf(item);
   const silent = isSilent(item, now);
   const detailsId = `details-${item.id}`;
 
@@ -104,7 +106,7 @@ const ActivityRow: React.FC<Props> = ({ item, user, now, onStop }) => {
         <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(item.started_at ?? item.finished_at) ?? '—'}</TableCell>
         <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDuration(item, now)}</TableCell>
         <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-          {item.stop && (
+          {item.stop && can('runs.stop') && (
             <Button size="small" color="error" variant="outlined" onClick={() => onStop(item)} sx={{ mr: 1 }}>
               Stop
             </Button>

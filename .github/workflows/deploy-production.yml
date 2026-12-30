@@ -1,0 +1,97 @@
+name: Deploy to Production
+
+# Started by hand from the Actions tab, for the branch or tag chosen there. It needs:
+#   - a self-hosted runner on the production host with the label "production"
+#   - the GitHub environment "production". Add required reviewers there, so a second person approves.
+#   - backend/.env in the deploy folder. PRODUCTION_DEPLOY_PATH overrides the folder.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "production" to deploy
+        required: true
+
+# Never run two deploys at once.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: inputs.confirm == 'production'
+    runs-on: [self-hosted, production]
+    environment: production
+    timeout-minutes: 20
+    env:
+      # Directory the server runs from; holds backend/.env, venv, node_modules.
+      DEPLOY_PATH: ${{ vars.PRODUCTION_DEPLOY_PATH || '/home/ubuntu/nzbd-admin' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Fail early instead of letting PM2 crash-loop the frontend (react-router 7 and sass need Node >= 20.19).
+      - name: Check prerequisites
+        shell: bash -l {0}
+        run: |
+          command -v node >/dev/null || { echo "Node.js is not installed"; exit 1; }
+          command -v pm2  >/dev/null || { echo "PM2 is not installed"; exit 1; }
+          node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<20||(a===20&&b<19)) { console.error("Node "+process.version+" is too old, need >= 20.19"); process.exit(1) }'
+          echo "Node $(node -v), PM2 $(pm2 -v)"
+
+      - name: Test backend
+        working-directory: backend
+        env:
+          PYTHON_DOTENV_DISABLED: '1'
+          ADMIN_JWT_SECRET: local-ci-signing-key-only
+          MONGODB_URI: mongodb://127.0.0.1:1
+        run: |
+          test_venv="$(mktemp -d "$RUNNER_TEMP/nzbd-admin-tests.XXXXXX")"
+          trap 'rm -rf -- "$test_venv"' EXIT
+          python3 -m venv "$test_venv"
+          "$test_venv/bin/python" -m pip install -r requirements.txt
+          "$test_venv/bin/python" -m unittest discover -s tests
+
+      - name: Test and build frontend
+        working-directory: frontend
+        shell: bash -l {0}
+        run: |
+          npm ci --include=dev
+          node --test tests/*.test.js
+          npm run build
+
+      # Server-only files (.env, venv, node_modules, dist) are excluded so they survive --delete.
+      - name: Sync code to deploy folder
+        run: |
+          mkdir -p "$DEPLOY_PATH"
+          rsync -a --delete \
+            --exclude '.git/' \
+            --exclude '.github/' \
+            --exclude '.env' \
+            --include '.env.example' \
+            --exclude '.env.*' \
+            --exclude 'backend/venv/' \
+            --exclude '__pycache__/' \
+            --exclude 'frontend/node_modules/' \
+            --exclude 'frontend/dist/' \
+            --exclude 'frontend/dist-next/' \
+            ./ "$DEPLOY_PATH/"
+
+      - name: Run deploy script
+        env:
+          ADMIN_TLS_PROXY: ${{ vars.ADMIN_TLS_PROXY }}
+        shell: bash -l {0}
+        run: |
+          cd "$DEPLOY_PATH"
+          chmod +x deploy_aws.sh
+          ./deploy_aws.sh --skip-pull
+
+      - name: Show PM2 status on failure
+        if: failure()
+        shell: bash -l {0}
+        run: |
+          pm2 status || true
+          pm2 logs nzbd-admin-frontend --lines 40 --nostream || true
+          pm2 logs nzbd-admin-backend --lines 40 --nostream || true

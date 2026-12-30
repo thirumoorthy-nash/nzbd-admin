@@ -18,7 +18,9 @@ logger = logging.getLogger(__name__)
 COLLECTION = "admin-action-log"
 Action = Literal[
     "sign_in", "user.activate", "user.deactivate", "invoice.create", "invoice.send",
-    "invoice.mark_paid", "invoice.cancel", "run.stop",
+    "invoice.mark_paid", "invoice.cancel", "run.stop", "credits.adjust", "support.update", "support.note",
+    "announcement.publish", "announcement.clear", "team.role", "team.mfa_reset", "mfa.enable", "mfa.disable",
+    "mfa.recovery_code",
 ]
 Result = Literal["pending", "succeeded", "failed", "partial"]
 

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   MenuItem,
@@ -14,14 +13,16 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import ActivityRow, { ACTIVITY_COLUMNS } from '../components/activity/ActivityRow';
 import StopRunDialog from '../components/activity/StopRunDialog';
 import { isActive } from '../components/activity/activityUi';
 import { FilterToggle, RefreshButton, TableMessage, ToneChip, Toolbar } from '../components/ui/controls';
+import UserPicker from '../components/ui/UserPicker';
 import PageLayout from '../components/ui/PageLayout';
-import { ActivityFilters, ActivityItem, ActivityList, AdminUser, fetchActivity, fetchUsers, getErrorMessage } from '../lib/api';
-import { formatDateTime, fullName, matchesUser } from '../lib/users';
+import { ActivityFilters, ActivityItem, ActivityList, fetchActivity, getErrorMessage } from '../lib/api';
+import { useUsersById } from '../lib/useUsersById';
+import { formatDateTime, fullName } from '../lib/users';
 import { cardSx, tokens } from '../theme';
 
 const REFRESH_MS = 15_000;
@@ -54,7 +55,6 @@ const ActivityPage: React.FC = () => {
   const phase = pick(PHASES, params.get('phase'));
   const days = pick(PERIODS, params.get('days'));
 
-  const [users, setUsers] = useState<AdminUser[]>([]);
   const [data, setData] = useState<ActivityList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -66,14 +66,9 @@ const ActivityPage: React.FC = () => {
     const request = ++latest.current;
     setRefreshing(true);
     try {
-      const [activity, people] = await Promise.all([
-        fetchActivity({ userId, view, phase, days }),
-        // Names are a convenience: without them rows show the user ID
-        fetchUsers().catch(() => null),
-      ]);
+      const activity = await fetchActivity({ userId, view, phase, days });
       if (request !== latest.current) return;
       setData(activity);
-      if (people) setUsers(people);
       setError(null);
     } catch (err) {
       if (request === latest.current) setError(getErrorMessage(err, 'Failed to load user activity'));
@@ -108,9 +103,9 @@ const ActivityPage: React.FC = () => {
       { replace: true }
     );
 
-  const usersById = useMemo(() => new Map(users.map((u) => [u.user_id, u])), [users]);
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const usersById = useUsersById([userId, ...items.map((item) => item.user_id)]);
   const selected = userId ? usersById.get(userId) : undefined;
-  const items = data?.items ?? [];
   const running = items.filter(isActive);
   const failed = items.filter((i) => i.status === 'failed').length;
 
@@ -121,19 +116,11 @@ const ActivityPage: React.FC = () => {
       actions={<RefreshButton busy={refreshing} onClick={() => void load()} />}
     >
       <Toolbar>
-        <Autocomplete
-          options={users}
+        <UserPicker
+          label="User"
+          placeholder="All users"
           value={selected ?? null}
-          onChange={(_, user) => setFilter('user', user?.user_id ?? null)}
-          getOptionLabel={(u) => `${fullName(u)} · ${u.email}`}
-          getOptionKey={(u) => u.user_id}
-          isOptionEqualToValue={(a, b) => a.user_id === b.user_id}
-          filterOptions={(options, state) => {
-            const term = state.inputValue.trim().toLowerCase();
-            return (term ? options.filter((u) => matchesUser(u, term)) : options).slice(0, 50);
-          }}
-          renderInput={(props) => <TextField {...props} label="User" placeholder="All users" />}
-          sx={{ flex: '1 1 260px' }}
+          onChange={(user) => setFilter('user', user?.user_id ?? null)}
         />
         <FilterToggle label="Status" value={view} options={VIEWS} onChange={(v) => setFilter('view', v)} />
         <FilterToggle label="Phase" value={phase} options={PHASES} onChange={(v) => setFilter('phase', v)} />
@@ -159,6 +146,9 @@ const ActivityPage: React.FC = () => {
             </Typography>
           </Box>
           {selected && <ToneChip tone={selected.is_online ? 'ok' : 'neutral'} label={selected.is_online ? 'Online' : 'Offline'} />}
+          <Button component={Link} to={`/users/${encodeURIComponent(userId)}`} variant="outlined">
+            Open user
+          </Button>
           <Button variant="outlined" onClick={() => setFilter('user', null)}>
             Show all users
           </Button>

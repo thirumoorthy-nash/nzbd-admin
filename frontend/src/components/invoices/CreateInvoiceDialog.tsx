@@ -32,7 +32,7 @@ import {
   previewInvoice,
   sendInvoice,
 } from '../../lib/api';
-import { fullName, matchesUser } from '../../lib/users';
+import UserPicker from '../ui/UserPicker';
 import { tokens } from '../../theme';
 import { addDaysIso, formatCredits, formatMoney } from './invoiceUi';
 
@@ -40,7 +40,6 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onCreated: (invoice: Invoice) => void;
-  users: AdminUser[];
   catalog: InvoiceCatalog | null;
 }
 
@@ -53,7 +52,7 @@ interface ServiceOption {
 
 const GSTIN_RE = /^[0-9A-Z]{15}$/;
 
-const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users, catalog }) => {
+const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, catalog }) => {
   const [customer, setCustomer] = useState<AdminUser | null>(null);
   const [type, setType] = useState<InvoicePurchaseType>('credits');
   const [country, setCountry] = useState<'IN' | 'US'>('IN');
@@ -194,30 +193,7 @@ const CreateInvoiceDialog: React.FC<Props> = ({ open, onClose, onCreated, users,
         )}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.2fr 1fr' }, gap: 3, pt: 1 }}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Autocomplete
-              options={users}
-              value={customer}
-              onChange={(_, v) => setCustomer(v)}
-              getOptionLabel={(u) => `${fullName(u)} · ${u.email}`}
-              isOptionEqualToValue={(a, b) => a.user_id === b.user_id}
-              filterOptions={(opts, state) => {
-                const t = state.inputValue.trim().toLowerCase();
-                if (!t) return opts.slice(0, 50);
-                return opts.filter((u) => matchesUser(u, t)).slice(0, 50);
-              }}
-              renderOption={(props, u) => (
-                <li {...props} key={u.user_id}>
-                  <Box>
-                    <Typography sx={{ fontSize: '0.9rem', color: tokens.ink }}>{fullName(u)}</Typography>
-                    <Typography sx={{ fontSize: '0.8rem', color: tokens.inkMuted }}>
-                      {u.email}
-                      {u.company_name ? ` · ${u.company_name}` : ''}
-                    </Typography>
-                  </Box>
-                </li>
-              )}
-              renderInput={(params) => <TextField {...params} label="Customer" />}
-            />
+            <UserPicker label="Customer" placeholder="Name, email, company or ID" value={customer} onChange={setCustomer} />
 
             <ToggleButtonGroup
               exclusive

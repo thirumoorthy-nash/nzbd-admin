@@ -1,0 +1,35 @@
+name: Uptime check
+
+# Runs on GitHub's servers, so it still works when ours are down. GitHub emails a failed run to
+# the person who last changed the schedule below. Schedules run on the default branch only, and
+# can start some minutes late. For an alarm within minutes, use SERVER_HEARTBEAT_URL (README).
+#
+# Set the repository variable UPTIME_URLS to public addresses separated by spaces, for example
+# the main app's /api/health. Nothing is checked until it is set.
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    if: vars.UPTIME_URLS != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request each address
+        env:
+          URLS: ${{ vars.UPTIME_URLS }}
+        run: |
+          failed=0
+          for url in $URLS; do
+            if curl -fsS -o /dev/null --max-time 15 --retry 3 --retry-delay 10 --retry-all-errors "$url"; then
+              echo "OK $url"
+            else
+              echo "::error::$url does not answer"
+              failed=1
+            fi
+          done
+          exit "$failed"

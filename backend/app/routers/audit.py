@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pymongo.errors import PyMongoError
 
 from app.admin_audit import Action, Result, collection
-from app.security import get_current_admin
+from app.permissions import require
 
-router = APIRouter(prefix="/api/admin/audit", tags=["audit"], dependencies=[Depends(get_current_admin)])
+router = APIRouter(prefix="/api/admin/audit", tags=["audit"], dependencies=[Depends(require("audit.read"))])
 
 
 @router.get("")

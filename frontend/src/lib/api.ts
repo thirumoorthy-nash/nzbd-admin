@@ -4,10 +4,17 @@ import type { ServerHistory, ServerRange, ServerSnapshot } from './serverTypes';
 const TOKEN_KEY = 'nzbd-admin:token';
 const ADMIN_KEY = 'nzbd-admin:admin';
 
+export type AdminRole = 'owner' | 'support' | 'billing' | 'viewer';
+
 export interface AdminInfo {
   admin_id: string;
   username: string;
   email: string;
+  role: string;
+  permissions: string[];
+  mfa_enabled: boolean;
+  /** Every page but Security is refused until two-factor sign-in is set up */
+  mfa_required: boolean;
 }
 
 export interface AdminUser {
@@ -27,6 +34,8 @@ export interface AdminUser {
   notification_sent?: boolean | null;
 }
 
+const listeners = new Set<() => void>();
+
 // Admin sessions live only for the browser tab
 export const session = {
   getToken: (): string | null => sessionStorage.getItem(TOKEN_KEY),
@@ -40,7 +49,17 @@ export const session = {
   },
   save: (token: string, admin: AdminInfo): void => {
     sessionStorage.setItem(TOKEN_KEY, token);
+    session.saveAdmin(admin);
+  },
+  saveAdmin: (admin: AdminInfo): void => {
     sessionStorage.setItem(ADMIN_KEY, JSON.stringify(admin));
+    listeners.forEach((listener) => listener());
+  },
+  /** For useSyncExternalStore: a string, so an unchanged admin does not re-render */
+  readAdmin: (): string | null => sessionStorage.getItem(ADMIN_KEY),
+  subscribe: (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
   },
   clear: (): void => {
     sessionStorage.removeItem(TOKEN_KEY);
@@ -59,10 +78,15 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
-    const isLogin = error.config?.url?.includes('/auth/login');
-    if (!isLogin && (error.response?.status === 401 || error.response?.status === 403)) {
+    const isLogin = /\/auth\/(login|mfa\/verify)$/.test(error.config?.url ?? '');
+    // 403 means the role does not allow this; only 401 ends the session
+    if (!isLogin && error.response?.status === 401) {
       session.clear();
       window.location.assign('/login');
+    }
+    const detail = (error.response?.data as { detail?: { code?: string } } | undefined)?.detail;
+    if (detail?.code === 'mfa_required' && window.location.pathname !== '/security') {
+      window.location.assign('/security');
     }
     return Promise.reject(error);
   }
@@ -88,14 +112,35 @@ export const getErrorMessage = (error: unknown, fallback: string): string => {
   return fallback;
 };
 
-export const login = async (username: string, password: string) => {
-  const form = new URLSearchParams({ username, password });
-  const { data } = await api.post<{ access_token: string; admin: AdminInfo }>(
-    '/auth/login',
-    form
-  );
-  session.save(data.access_token, data.admin);
-  return data.admin;
+interface SignInResult {
+  access_token: string | null;
+  admin: AdminInfo | null;
+  /** Set when a two-factor code is needed to finish signing in */
+  mfa_challenge: string | null;
+}
+
+const finishSignIn = (data: SignInResult): SignInResult => {
+  if (data.access_token && data.admin) session.save(data.access_token, data.admin);
+  return data;
+};
+
+export const login = async (username: string, password: string): Promise<SignInResult> =>
+  finishSignIn((await api.post<SignInResult>('/auth/login', new URLSearchParams({ username, password }))).data);
+
+export const verifyMfa = async (challenge: string, code: string): Promise<SignInResult> =>
+  finishSignIn((await api.post<SignInResult>('/auth/mfa/verify', { challenge, code })).data);
+
+/** Role and two-factor changes made elsewhere reach this tab when a page loads. */
+export const refreshAdmin = async (): Promise<void> => session.saveAdmin((await api.get<AdminInfo>('/auth/me')).data);
+
+export const startMfaSetup = async (password: string): Promise<{ secret: string; qr: string }> =>
+  (await api.post('/auth/mfa/setup', { password })).data;
+
+export const enableMfa = async (code: string): Promise<string[]> =>
+  (await api.post<{ recovery_codes: string[] }>('/auth/mfa/enable', { code })).data.recovery_codes;
+
+export const disableMfa = async (password: string, code: string): Promise<void> => {
+  await api.post('/auth/mfa/disable', { password, code });
 };
 
 export const logout = async (): Promise<void> => {
@@ -103,10 +148,39 @@ export const logout = async (): Promise<void> => {
   session.clear();
 };
 
-export const fetchUsers = async (): Promise<AdminUser[]> => {
-  const { data } = await api.get<{ users: AdminUser[]; total: number }>('/users');
-  return data.users;
+export type UserStatusFilter = 'all' | 'active' | 'inactive';
+
+export interface UserPage {
+  users: AdminUser[];
+  /** Users matching the search and status, on all pages */
+  total: number;
+  counts: Record<UserStatusFilter, number>;
+}
+
+export interface UserSession {
+  created_at?: string | null;
+  last_seen_at?: string | null;
+  status?: string | null;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  ended_reason?: string | null;
+}
+
+export const fetchUserPage = async (
+  params: { q?: string; status?: UserStatusFilter; page?: number; limit?: number },
+  signal?: AbortSignal
+): Promise<UserPage> => (await api.get<UserPage>('/users', { params, signal })).data;
+
+const MAX_IDS = 200;
+
+export const fetchUsersByIds = async (ids: string[]): Promise<AdminUser[]> => {
+  if (!ids.length) return [];
+  const params = { ids: ids.slice(0, MAX_IDS).join(','), limit: MAX_IDS };
+  return (await api.get<UserPage>('/users', { params })).data.users;
 };
+
+export const fetchUser = async (userId: string): Promise<{ user: AdminUser; sessions: UserSession[] }> =>
+  (await api.get(`/users/${encodeURIComponent(userId)}`)).data;
 
 export const setUserActive = async (
   userId: string,
@@ -218,8 +292,8 @@ export interface MarkPaidInput {
 export const fetchInvoiceCatalog = async (): Promise<InvoiceCatalog> =>
   (await api.get<InvoiceCatalog>('/invoices/catalog')).data;
 
-export const fetchInvoices = async (): Promise<{ items: Invoice[]; counts: Record<string, number> }> =>
-  (await api.get<{ items: Invoice[]; total: number; counts: Record<string, number> }>('/invoices')).data;
+export const fetchInvoices = async (userId?: string): Promise<{ items: Invoice[]; counts: Record<string, number> }> =>
+  (await api.get<{ items: Invoice[]; total: number; counts: Record<string, number> }>('/invoices', { params: { user_id: userId } })).data;
 
 export const previewInvoice = async (draft: InvoiceDraft): Promise<InvoicePreview> =>
   (await api.post<InvoicePreview>('/invoices/preview', draft)).data;
@@ -286,6 +360,8 @@ export interface ActivityItem {
   started_at?: string | null;
   updated_at?: string | null;
   finished_at?: string | null;
+  /** A failed run only: the first later run of the same thing that ended with a result */
+  later_run_id?: string | null;
   details: Record<string, string>;
   /** Set while the run can be stopped */
   stop?: RunRef | null;
@@ -340,3 +416,116 @@ export async function fetchAdminAudit(filters: AuditFilters, before: string | nu
   const params = Object.fromEntries(Object.entries({ ...filters, before }).filter(([, value]) => value));
   return (await api.get<{ items: AdminAuditItem[]; next_before: string | null }>('/audit', { params, signal })).data;
 }
+
+// ── Credits ─────────────────────────────────────────────────────────────────
+
+export interface Wallet {
+  balance: number;
+  service_credits: Record<string, number>;
+  total_purchased: number;
+  total_used: number;
+  transactions: {
+    transaction_id: string;
+    type: string;
+    credits: number;
+    balance_after?: number | null;
+    description?: string | null;
+    reason?: string | null;
+    adjusted_by?: string | null;
+    created_at?: string | null;
+  }[];
+}
+
+export const fetchWallet = async (userId: string): Promise<Wallet> =>
+  (await api.get<Wallet>(`/credits/${encodeURIComponent(userId)}`)).data;
+
+export const adjustCredits = async (
+  userId: string,
+  input: { adjustment_id: string; credits: number; reason: string }
+): Promise<{ balance: number; applied_now: boolean }> =>
+  (await api.post(`/credits/${encodeURIComponent(userId)}/adjust`, input)).data;
+
+// ── Support messages ────────────────────────────────────────────────────────
+
+export type SupportState = 'open' | 'in_progress' | 'resolved';
+
+export interface SupportMessage {
+  id: string;
+  reference: string;
+  user_id: string;
+  email?: string | null;
+  topic: string;
+  subject: string;
+  message: string;
+  user_agent?: string | null;
+  created_at: string;
+  delivery: string;
+  state: SupportState;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
+  notes: { text: string; by: string; at: string }[];
+}
+
+export interface SupportPage {
+  items: SupportMessage[];
+  next_before: string | null;
+  counts: Record<SupportState, number>;
+}
+
+export const fetchSupport = async (
+  params: { state?: SupportState; undelivered?: boolean; user_id?: string; q?: string; before?: string },
+  signal?: AbortSignal
+): Promise<SupportPage> => (await api.get<SupportPage>('/support', { params, signal })).data;
+
+export const fetchAssignees = async (): Promise<{ admin_id: string; username: string }[]> =>
+  (await api.get('/support/assignees')).data;
+
+export const updateSupport = async (
+  reference: string,
+  changes: { state?: SupportState; assignee_id?: string }
+): Promise<SupportMessage> => (await api.patch(`/support/${encodeURIComponent(reference)}`, changes)).data;
+
+export const addSupportNote = async (reference: string, text: string): Promise<SupportMessage> =>
+  (await api.post(`/support/${encodeURIComponent(reference)}/notes`, { text })).data;
+
+// ── Notice shown in the main app ────────────────────────────────────────────
+
+export interface Announcement {
+  message: string;
+  level: 'info' | 'warning';
+  starts_at: string;
+  ends_at?: string | null;
+  updated_by: string;
+}
+
+export const fetchAnnouncement = async (): Promise<Announcement | null> => (await api.get('/announcement')).data;
+
+export const publishAnnouncement = async (input: {
+  message: string;
+  level: Announcement['level'];
+  starts_at: string | null;
+  ends_at: string | null;
+}): Promise<Announcement> => (await api.post('/announcement', input)).data;
+
+export const clearAnnouncement = async (): Promise<void> => {
+  await api.post('/announcement/clear');
+};
+
+// ── Admin team ──────────────────────────────────────────────────────────────
+
+export interface TeamMember {
+  admin_id: string;
+  username: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  mfa_enabled: boolean;
+}
+
+export const fetchTeam = async (): Promise<TeamMember[]> => (await api.get<TeamMember[]>('/team')).data;
+
+export const changeRole = async (adminId: string, role: AdminRole): Promise<TeamMember> =>
+  (await api.patch<TeamMember>(`/team/${adminId}/role`, { role })).data;
+
+export const resetMfa = async (adminId: string): Promise<TeamMember> =>
+  (await api.post<TeamMember>(`/team/${adminId}/mfa-reset`)).data;

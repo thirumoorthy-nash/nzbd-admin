@@ -17,6 +17,16 @@ const ACTIONS = {
   'invoice.mark_paid': 'Mark invoice paid',
   'invoice.cancel': 'Cancel invoice',
   'run.stop': 'Stop run',
+  'credits.adjust': 'Adjust credits',
+  'support.update': 'Update support message',
+  'support.note': 'Add support note',
+  'announcement.publish': 'Publish notice',
+  'announcement.clear': 'Remove notice',
+  'team.role': 'Change admin role',
+  'team.mfa_reset': 'Reset two-factor sign-in',
+  'mfa.enable': 'Turn on two-factor sign-in',
+  'mfa.disable': 'Turn off two-factor sign-in',
+  'mfa.recovery_code': 'Use a recovery code',
 };
 const RESULTS = { pending: 'Outcome not recorded', succeeded: 'Succeeded', failed: 'Failed', partial: 'Partially completed' };
 const EMPTY: AuditFilters = { action: '', result: '', admin_id: '', target: '' };
@@ -55,7 +65,7 @@ export default function AuditPage() {
   };
 
   return (
-    <PageLayout title="Audit log" description="Sign-ins, user status changes, and invoice actions.">
+    <PageLayout title="Audit log" description="Sign-ins and every change an admin made.">
       <Box component="form" sx={{ ...cardSx, p: 2, display: 'flex', gap: 1.5, flexWrap: 'wrap' }}
         onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
         <TextField select label="Action" value={draft.action} sx={{ flex: '1 1 150px' }}

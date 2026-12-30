@@ -68,6 +68,7 @@ jobs:
             --exclude '__pycache__/' \
             --exclude 'frontend/node_modules/' \
             --exclude 'frontend/dist/' \
+            --exclude 'frontend/dist-next/' \
             ./ "$DEPLOY_PATH/"
 
       - name: Run deploy script

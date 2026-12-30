@@ -15,11 +15,9 @@ import {
 import { Add as AddIcon, Block as CancelIcon, Download as DownloadIcon, Send as SendIcon } from '@mui/icons-material';
 import toast from 'react-hot-toast';
 import {
-  AdminUser,
   downloadInvoicePdf,
   fetchInvoiceCatalog,
   fetchInvoices,
-  fetchUsers,
   getErrorMessage,
   Invoice,
   InvoiceCatalog,
@@ -44,7 +42,6 @@ const isUnpaid = (inv: Invoice) => inv.display_status === 'draft' || inv.display
 
 const InvoicesPage: React.FC = () => {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [users, setUsers] = useState<AdminUser[]>([]);
   const [catalog, setCatalog] = useState<InvoiceCatalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -70,8 +67,7 @@ const InvoicesPage: React.FC = () => {
 
   useEffect(() => {
     void loadInvoices();
-    // Customer list and catalog feed the New invoice dialog
-    fetchUsers().then(setUsers).catch(() => undefined);
+    // Prices for the New invoice dialog
     fetchInvoiceCatalog()
       .then(setCatalog)
       .catch((err) => toast.error(getErrorMessage(err, 'Failed to load the price catalog')));
@@ -300,7 +296,6 @@ const InvoicesPage: React.FC = () => {
           upsert(inv);
           setStatusFilter('unpaid');
         }}
-        users={users}
         catalog={catalog}
       />
       <RecordPaymentDialog invoice={payInvoice} onClose={() => setPayInvoice(null)} onDone={upsert} />

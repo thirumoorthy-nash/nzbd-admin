@@ -3,12 +3,12 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from app.security import get_current_admin
+from app.permissions import require
 from app.server_monitor.health import DependencyHealth, dependency_health
 from app.server_monitor.models import History, HistoryRange, Snapshot
 
 router = APIRouter(
-    prefix="/api/admin/server", tags=["server"], dependencies=[Depends(get_current_admin)],
+    prefix="/api/admin/server", tags=["server"], dependencies=[Depends(require("server.read"))],
 )
 
 
